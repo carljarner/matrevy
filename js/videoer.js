@@ -1508,7 +1508,7 @@ function vidParseChapterText(text) {
     if (!m || t === null || !m[2].trim()) { skipped.push(line); continue; }
     // The site never shows long dashes ("Mr. Brightside" – The Killers →
     // "Mr. Brightside", The Killers), and "Video : X" becomes "Video: X".
-    const label = m[2].trim().replace(/\s+[–—]\s+/g, ', ').replace(/\s+:\s+/g, ': ');
+    const label = m[2].trim().replace(/\s+[–—]\s+/g, ', ').replace(/\s+:\s+/g, ': ').replace(/[–—]/g, '-');
     chapters.push({ t: Math.round(t * 10) / 10, uid: null, label: label.slice(0, 200) });
   }
   chapters.sort((a, b) => a.t - b.t);
@@ -2179,41 +2179,67 @@ window.addEventListener('beforeunload', (e) => {
 
 
 // Keys on the Videoer tab (not while typing or with a modal open): Space
-// plays/pauses, "," and "." jump a scene.
-function vidKeyIsOurs(e) {
-  if (e.ctrlKey || e.metaKey || e.altKey || !vidTabShowing() || !vidPlayer.video || !document.contains(vidPlayer.video)) return false;
-  const t = e.target;
-  if (t && t.closest && t.closest('input, textarea, select, [contenteditable="true"], .login-overlay, .site-field-pop')) return false;
-  return [' ', ',', '.'].includes(e.key);
+// plays/pauses, Left/Right go 5 s back/forward, "," and "." jump a scene.
+// Only fields that take text keep the keys; a checkbox, switch or range
+// clicked last doesn't (Space would toggle it, the arrows move it).
+const VID_KEYS = [' ', 'ArrowLeft', 'ArrowRight', ',', '.'];
+const VID_ARROW_STEP = 5;
+
+function vidIsTextField(t) {
+  if (!t || !t.closest) return false;
+  const input = t.closest('input');
+  if (input) return !['checkbox', 'radio', 'range', 'button', 'submit', 'reset', 'color', 'file', 'image'].includes(input.type);
+  return !!t.closest('textarea, select, [contenteditable]:not([contenteditable="false"])');
 }
 
-document.addEventListener('keydown', (e) => {
+function vidKeyIsOurs(e) {
+  if (!VID_KEYS.includes(e.key)) return false;
+  if (e.ctrlKey || e.metaKey || e.altKey || !vidTabShowing() || !vidPlayer.video || !document.contains(vidPlayer.video)) return false;
+  const t = e.target;
+  if (vidIsTextField(t)) return false;
+  if (t && t.closest && t.closest('.login-overlay, .site-field-pop')) return false;
+  return true;
+}
+
+// Left/Right: `delta` seconds from where the video is, kept inside it.
+function vidSkipBy(delta) {
+  const v = vidPlayer.video;
+  if (!v || v.readyState < 1) return;
+  const end = Number.isFinite(v.duration) ? v.duration : Infinity;
+  v.currentTime = Math.max(0, Math.min(end, (v.currentTime || 0) + delta));
+  vidPaintNow();
+}
+
+// Caught on window in the capture phase, before anything else on the page
+// (the video's own controls included, so nothing happens twice).
+window.addEventListener('keydown', (e) => {
   if (!vidKeyIsOurs(e)) return;
   const v = vidPlayer.video;
+  e.preventDefault();
+  e.stopPropagation();
+  // Never press, toggle or move the thing clicked last, and never light up
+  // its focus ring (a key press on a mouse-focused element turns
+  // :focus-visible on), so focus is dropped. The same when the video
+  // itself has focus.
+  const focused = document.activeElement;
+  if (focused && focused !== document.body && !vidIsTextField(focused) && typeof focused.blur === 'function') focused.blur();
   if (e.key === ' ') {
-    // Space only plays/pauses, like in Albums: never presses the button
-    // clicked last, and never lights up its focus ring (a key press on a
-    // mouse-focused element turns :focus-visible on), so focus is dropped.
-    // The same when the video itself has focus (handled here, not by its
-    // own controls, so it can't toggle twice).
-    e.preventDefault();
-    e.stopPropagation();
-    const focused = document.activeElement;
-    if (focused && focused !== document.body && typeof focused.blur === 'function') focused.blur();
     if (!e.repeat) { if (v.paused) vidTryPlay(); else v.pause(); }
+  } else if (e.key === 'ArrowLeft') {
+    vidSkipBy(-VID_ARROW_STEP);
+  } else if (e.key === 'ArrowRight') {
+    vidSkipBy(VID_ARROW_STEP);
   } else if (e.key === ',') {
-    e.preventDefault();
     vidPrevScene();
   } else if (e.key === '.') {
-    e.preventDefault();
     vidNextScene();
   }
 }, true);
 
 // A button keeps focus after a click, and Space would press it again on
 // keyup (the keydown above already dropped focus; this is the backstop).
-document.addEventListener('keyup', (e) => {
-  if (e.key === ' ' && vidKeyIsOurs(e)) {
+window.addEventListener('keyup', (e) => {
+  if (vidKeyIsOurs(e)) {
     e.preventDefault();
     e.stopPropagation();
   }
