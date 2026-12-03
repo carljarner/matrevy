@@ -673,6 +673,63 @@ tr.budget-row-filler td {
 
 .budget-income-amount { flex: 0 0 130px; text-align: right; }
 
+/* The name is a collapse toggle (siteCollapseHeading); its body is the
+   row's comment. While collapsed, a filled-in comment shows as a muted
+   one-line preview after the name. */
+.budget-income-toggle {
+  flex: 1;
+  min-width: 0;
+}
+
+.budget-income-title {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  min-width: 0;
+}
+
+.budget-income-title .budget-income-name {
+  flex: 0 1 auto;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.budget-income-note-preview {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+}
+
+.site-collapse[aria-expanded="true"] .budget-income-note-preview { display: none; }
+
+.budget-income-note {
+  margin: 0.3rem 0 0 1.3rem;
+}
+
+.budget-income-note-input {
+  display: block;
+  width: 100%;
+  min-height: 2.6rem;
+  padding: 0.3rem 0.45rem;
+  font-size: 0.85rem;
+  line-height: 1.35;
+  resize: vertical;
+}
+
+.budget-income-note-text,
+.budget-income-note .site-empty {
+  margin: 0;
+  padding: 0;
+  font-size: 0.85rem;
+  text-align: left;
+  white-space: pre-wrap;
+}
+
 .budget-net-row {
   display: flex;
   align-items: baseline;
@@ -1507,4 +1564,10 @@ tr.budget-row-filler td {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* "Nyt bilagsnummer …" under Kategori in Rediger udgift, shown only while
+   the picked category differs from the expense's own. */
+.budget-category-change-hint {
+  margin: -0.35rem 0 0.75rem;
 }

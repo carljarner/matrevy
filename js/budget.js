@@ -1097,9 +1097,56 @@ function buildNormalSheetSection(card) {
   };
 }
 
+// Which income rows have their comment open, by key. In memory only, so a
+// re-render (save, reload after an expense action) keeps them open.
+const budgetIncomeOpen = new Set();
+
+// One Indtægter line: a collapse toggle (name) with the amount beside it;
+// expanding shows a free-text comment, saved with the rest of the sheet.
+// While collapsed, a filled-in comment shows as a muted one-line preview.
 function buildIncomeRow(def, stored, incomeRows) {
+  const item = el('div', 'budget-income-item');
   const row = el('div', 'budget-income-row');
-  row.appendChild(el('span', 'budget-income-name', def.label));
+  item.appendChild(row);
+
+  const noteBody = el('div', 'budget-income-note');
+  const titleEl = el('span', 'budget-income-title');
+  titleEl.appendChild(el('span', 'budget-income-name', def.label));
+  const preview = el('span', 'budget-income-note-preview');
+  titleEl.appendChild(preview);
+  const storedNote = typeof stored.note === 'string' ? stored.note : '';
+  const paintPreview = (text) => { preview.textContent = text.trim().replace(/\s+/g, ' '); };
+  paintPreview(storedNote);
+
+  const { heading } = siteCollapseHeading('div', titleEl, {
+    open: budgetIncomeOpen.has(def.key),
+    body: noteBody,
+    className: 'budget-income-toggle',
+    onToggle: (open) => {
+      if (open) budgetIncomeOpen.add(def.key);
+      else budgetIncomeOpen.delete(def.key);
+      budgetSyncPendingColumnHeight();
+    },
+  });
+  row.appendChild(heading);
+
+  let noteField;
+  if (budgetReadOnly()) {
+    noteField = el('p', storedNote ? 'budget-income-note-text' : 'site-empty', storedNote || 'Ingen kommentar');
+    noteField.value = storedNote;
+  } else {
+    noteField = el('textarea', 'site-inline-field budget-income-note-input');
+    noteField.rows = 2;
+    noteField.placeholder = 'Skriv en kommentar';
+    noteField.setAttribute('aria-label', `Kommentar til ${def.label}`);
+    noteField.value = storedNote;
+    noteField.addEventListener('input', () => {
+      paintPreview(noteField.value);
+      budgetRefreshSheetStatus();
+    });
+  }
+  noteBody.appendChild(noteField);
+  item.appendChild(noteBody);
 
   const amountInput = el('input', 'site-inline-field budget-income-amount');
   amountInput.type = 'text';
@@ -1111,8 +1158,8 @@ function buildIncomeRow(def, stored, incomeRows) {
   const amountField = budgetReadOnly() ? budgetReadOnlyAmount(amountInput) : amountInput;
   row.appendChild(amountField);
 
-  incomeRows.push({ key: def.key, amountInput: amountField });
-  return row;
+  incomeRows.push({ key: def.key, amountInput: amountField, noteInput: noteField });
+  return item;
 }
 
 function updateSheetTotals() {
@@ -1186,7 +1233,12 @@ function collectSheetPayload() {
   });
   const income = budgetSheet.incomeRows.map((r) => {
     const amount = parseAmount(r.amountInput.value);
-    return { key: r.key, amount: Number.isFinite(amount) && amount >= 0 ? amount : 0 };
+    const line = { key: r.key, amount: Number.isFinite(amount) && amount >= 0 ? amount : 0 };
+    // Same trim-and-drop-empty rule as budget_save_sheet, so the dirty
+    // snapshot matches what the server stores.
+    const note = String(r.noteInput.value || '').trim();
+    if (note) line.note = note;
+    return line;
   });
   return { planned, income, budgetId: budgetViewId };
 }
@@ -2756,7 +2808,7 @@ function openExpenseAddModal(root) {
   actions.appendChild(confirmBtn);
 }
 
-// ── Admin: edit a paid expense (category locked) ─────────────
+// ── Admin: edit a paid expense ───────────────────────────────
 function openExpenseEditModal(root, exp) {
   const { modal, form, error, actions, close } = siteOpenModalWithClose('Rediger udgift');
   modal.classList.add('budget-approve-modal', 'budget-confirm-modal');
@@ -2809,6 +2861,16 @@ function openExpenseEditModal(root, exp) {
     return;
   }
 
+  // Kategori can be changed after approval (an expense approved under the
+  // wrong category): the server gives it the next bilag number in the new
+  // category and renames the receipt to match (budget_expense_update).
+  const categorySelect = siteCreateDropdownField(
+    budgetCategoryOptions(budgetState.categories.expense, false), exp.category
+  );
+  form.appendChild(siteEditField('Kategori', categorySelect));
+  const categoryHint = el('p', 'site-hint budget-category-change-hint');
+  form.appendChild(categoryHint);
+
   const amountInput = el('input');
   amountInput.type = 'text';
   amountInput.inputMode = 'decimal';
@@ -2824,56 +2886,124 @@ function openExpenseEditModal(root, exp) {
   commentInput.value = exp.comment || '';
   form.appendChild(siteEditField('Kommentar', commentInput));
 
-  // Category is locked here (see the function's own header comment), so
-  // which subcategories apply is fixed for the life of this modal — shown
-  // only when the (unchangeable) category currently has any, pre-filled
-  // from the expense's own subBreakdown and re-validated to still sum to a
-  // possibly-edited amount before Gem. Unlike Stregnskab's own
-  // stregBreakdown, which isn't editable through this modal at all (a
-  // known, pre-existing gap left as-is), this new mechanism does better.
-  const expenseCategoryDef = budgetState.categories.expense.find((c) => c.key === exp.category);
-  const expenseSubcategories = (expenseCategoryDef && expenseCategoryDef.subcategories) || [];
+  function categoryChanged() {
+    return categorySelect.value !== exp.category;
+  }
+
+  // The bilag the expense would get in the chosen category: max n there + 1,
+  // as the server computes it (deleted expenses keep their number too).
+  function previewBilag(key) {
+    const def = budgetState.categories.expense.find((c) => c.key === key);
+    const abbrev = (def && def.abbrev) || key;
+    let maxN = 0;
+    budgetState.expenses.forEach((x) => {
+      if (x.category === key && Number(x.n) > maxN) maxN = Number(x.n);
+    });
+    return `${abbrev}_${maxN + 1}`;
+  }
+
+  // Breakdowns follow the selected category, like openRequestEditModal:
+  // Stregnskab needs a split by drink type, a category with subcategories a
+  // split by subcategory. The drink-type split is only asked for when moving
+  // an expense INTO Stregnskab (an existing Stregnskab expense keeps the one
+  // it got at approval).
+  const stregBreakdownDraft = {};
+  const stregBreakdownWrap = el('div', 'budget-streg-breakdown');
+  const stregBreakdownSumEl = el('div', 'budget-streg-breakdown-sum');
+
   const subBreakdownDraft = { ...(exp.subBreakdown || {}) };
   const subBreakdownWrap = el('div', 'budget-sub-breakdown');
   const subBreakdownSumEl = el('div', 'budget-sub-breakdown-sum');
 
-  function subBreakdownComplete() {
-    if (expenseSubcategories.length === 0) return true;
-    const sum = expenseSubcategories.reduce((s, sub) => s + (Number(subBreakdownDraft[sub.key]) || 0), 0);
-    return Math.abs(sum - (parseAmount(amountInput.value) || 0)) <= 0.01;
+  function needsStregBreakdown() {
+    return categoryChanged() && categorySelect.value === budgetStregCategoryKey();
   }
 
-  function updateSubBreakdownSum() {
-    const sum = Object.values(subBreakdownDraft).reduce((s, v) => s + (Number(v) || 0), 0);
+  function currentSubcategories() {
+    if (categorySelect.value === budgetStregCategoryKey()) return [];
+    const def = budgetState.categories.expense.find((c) => c.key === categorySelect.value);
+    return (def && def.subcategories) || [];
+  }
+
+  function stregRows() {
+    return (stregState && Array.isArray(stregState.categories)) ? stregState.categories : [];
+  }
+
+  // Only the keys that belong to the current list count (the draft can hold
+  // values typed under a category picked earlier in this modal).
+  function draftSum(draft, items) {
+    return items.reduce((s, item) => s + (Number(draft[item.key]) || 0), 0);
+  }
+
+  function draftFor(draft, items) {
+    const out = {};
+    items.forEach((item) => {
+      const v = Number(draft[item.key]) || 0;
+      if (v > 0) out[item.key] = v;
+    });
+    return out;
+  }
+
+  function breakdownComplete(draft, items) {
+    return Math.abs(draftSum(draft, items) - (parseAmount(amountInput.value) || 0)) <= 0.01;
+  }
+
+  function paintSum(sumEl, draft, items) {
     const amount = parseAmount(amountInput.value) || 0;
-    subBreakdownSumEl.textContent = `Mangler at fordele: ${formatKr(amount - sum)}`;
-    subBreakdownSumEl.classList.toggle('budget-negative', Math.abs(sum - amount) > 0.01);
+    const sum = draftSum(draft, items);
+    sumEl.textContent = `Mangler at fordele: ${formatKr(amount - sum)}`;
+    sumEl.classList.toggle('budget-negative', Math.abs(sum - amount) > 0.01);
   }
 
-  if (expenseSubcategories.length > 0) {
-    const rows = el('div', 'budget-sub-breakdown-rows');
-    expenseSubcategories.forEach((sub) => {
-      const row = el('div', 'budget-sub-breakdown-row');
-      row.appendChild(el('span', 'budget-sub-breakdown-label', sub.label));
+  function renderBreakdown(wrap, prefix, draft, items, sumEl) {
+    const rows = el('div', `${prefix}-rows`);
+    items.forEach((item) => {
+      const row = el('div', `${prefix}-row`);
+      row.appendChild(el('span', `${prefix}-label`, item.label));
       const input = el('input');
       input.type = 'text';
       input.inputMode = 'decimal';
-      const existing = subBreakdownDraft[sub.key];
+      const existing = draft[item.key];
       input.value = existing != null ? String(existing).replace('.', ',') : '';
       input.addEventListener('input', () => {
-        subBreakdownDraft[sub.key] = parseAmount(input.value) || 0;
-        updateSubBreakdownSum();
+        draft[item.key] = parseAmount(input.value) || 0;
+        paintSum(sumEl, draft, items);
       });
       row.appendChild(input);
       rows.appendChild(row);
     });
-    subBreakdownWrap.appendChild(el('h3', 'budget-sub-breakdown-title', 'Fordeling af beløb'));
-    subBreakdownWrap.appendChild(rows);
-    subBreakdownWrap.appendChild(subBreakdownSumEl);
-    updateSubBreakdownSum();
-    form.appendChild(subBreakdownWrap);
-    amountInput.addEventListener('input', updateSubBreakdownSum);
+    wrap.textContent = '';
+    wrap.appendChild(el('h3', `${prefix}-title`, 'Fordeling af beløb'));
+    wrap.appendChild(rows);
+    wrap.appendChild(sumEl);
+    paintSum(sumEl, draft, items);
   }
+
+  function updateCategoryDependents() {
+    categoryHint.textContent = categoryChanged()
+      ? `Nyt bilagsnummer: ${previewBilag(categorySelect.value)} (i stedet for ${exp.bilag || '-'}).`
+        + (exp.receiptFile ? ' Kvitteringen omdøbes.' : '')
+      : '';
+    categoryHint.hidden = !categoryChanged();
+
+    const streg = needsStregBreakdown();
+    stregBreakdownWrap.hidden = !streg;
+    if (streg) renderBreakdown(stregBreakdownWrap, 'budget-streg-breakdown', stregBreakdownDraft, stregRows(), stregBreakdownSumEl);
+
+    const subs = currentSubcategories();
+    subBreakdownWrap.hidden = subs.length === 0;
+    if (subs.length > 0) renderBreakdown(subBreakdownWrap, 'budget-sub-breakdown', subBreakdownDraft, subs, subBreakdownSumEl);
+  }
+
+  form.appendChild(stregBreakdownWrap);
+  form.appendChild(subBreakdownWrap);
+  categorySelect.addEventListener('change', updateCategoryDependents);
+  amountInput.addEventListener('input', () => {
+    if (needsStregBreakdown()) paintSum(stregBreakdownSumEl, stregBreakdownDraft, stregRows());
+    const subs = currentSubcategories();
+    if (subs.length > 0) paintSum(subBreakdownSumEl, subBreakdownDraft, subs);
+  });
+  updateCategoryDependents();
 
   // Shared by both Gem and Slet — deleting an expense shouldn't be blocked
   // on an incomplete breakdown (that's a "fix the split" concern, not a
@@ -2885,6 +3015,8 @@ function openExpenseEditModal(root, exp) {
     return '';
   }
 
+  // Slet never carries a category change (the payload keeps the expense's
+  // own category), so deleting can't renumber its bilag.
   function buildPayload(deleted) {
     return {
       id: exp.id,
@@ -2904,11 +3036,21 @@ function openExpenseEditModal(root, exp) {
   confirmBtn.addEventListener('click', async () => {
     const msg = validate();
     if (msg) { error.textContent = msg; return; }
-    if (!subBreakdownComplete()) { error.textContent = 'Fordel hele beløbet på underkategorier.'; return; }
+    const subs = currentSubcategories();
+    if (needsStregBreakdown()) {
+      if (stregRows().length === 0) { error.textContent = 'Stregregnskabet har ingen drikkevarer at fordele på.'; return; }
+      if (!breakdownComplete(stregBreakdownDraft, stregRows())) { error.textContent = 'Fordel hele beløbet på drikkevarer.'; return; }
+    }
+    if (subs.length > 0 && !breakdownComplete(subBreakdownDraft, subs)) {
+      error.textContent = 'Fordel hele beløbet på underkategorier.';
+      return;
+    }
     confirmBtn.disabled = true;
     error.textContent = '';
     const payload = buildPayload(false);
-    if (expenseSubcategories.length > 0) payload.subBreakdown = { ...subBreakdownDraft };
+    if (categoryChanged()) payload.category = categorySelect.value;
+    if (needsStregBreakdown()) payload.stregBreakdown = draftFor(stregBreakdownDraft, stregRows());
+    if (subs.length > 0) payload.subBreakdown = draftFor(subBreakdownDraft, subs);
     const result = await budgetApi('budget_expense_update', payload);
     if (result.ok) {
       close();

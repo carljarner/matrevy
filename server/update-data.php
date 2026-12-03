@@ -1856,8 +1856,10 @@ function budget_expense_add($body) {
   respond(200, ['ok' => true, 'expense' => $expense]);
 }
 
-// Admin: edit an existing paid expense. Category/n/bilag/receiptFile stay locked
-// (changing category would need a bilag renumber + receipt rename — do reject/re-add).
+// Admin: edit an existing paid expense. An optional `category` moves it to
+// another category: it gets the next bilag number there (n/bilag rewritten,
+// receipt renamed to match, the old number left as a gap) and the
+// breakdown the new category needs (see the breakdown block below).
 // $body['budgetId'] (optional) picks which budget's ledger to edit;
 // defaults to the active budget.
 function budget_expense_update($body) {
@@ -1883,13 +1885,12 @@ function budget_expense_update($body) {
   // editable through this action at all (a known, pre-existing gap; only
   // this new, general mechanism does better here).
   $subBreakdownIn = array_key_exists('subBreakdown', $body) ? $body['subBreakdown'] : null;
-  // Note: `amount` can otherwise be edited here independently of a
-  // Stregnskab expense's own `stregBreakdown` (category is locked post-
-  // approval, but amount isn't) — an edit here doesn't re-validate or
-  // adjust that breakdown against the new amount, same accepted looseness
-  // as every other field here (comment/name/phone are equally editable
-  // with no cross-checks). stregComputeIndkobByKey (budget.js) will simply
-  // reflect whatever stregBreakdown was captured at approval time.
+  // Note: unless a `stregBreakdown` is sent (only required when moving an
+  // expense INTO Stregnskab), editing a Stregnskab expense's `amount`
+  // doesn't re-validate or adjust its existing stregBreakdown, same
+  // accepted looseness as every other field here (comment/name/phone are
+  // equally editable with no cross-checks). stregComputeIndkobByKey
+  // (budget.js) simply reflects whatever stregBreakdown is on file.
   if (!is_string($id) || $id === ''
       || !is_numeric($amount) || (float) $amount <= 0
       || !is_string($date) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)
@@ -1901,38 +1902,114 @@ function budget_expense_update($body) {
     respond(400, ['error' => 'invalid_shape']);
   }
 
-  $cleanSubBreakdown = null;
-  if ($subBreakdownIn !== null) {
-    $expenses0 = budget_load($budgetId, 'expenses.json', ['expenses' => []])['expenses'] ?? [];
-    $expenseCategory = null;
-    foreach ($expenses0 as $e0) {
-      if (($e0['id'] ?? null) === $id) { $expenseCategory = $e0['category'] ?? null; break; }
+  // Optional recategorisation (a paid expense approved under the wrong
+  // category). Omitted or equal to the current category = no change.
+  $categoryIn = $body['category'] ?? null;
+  $stregBreakdownIn = array_key_exists('stregBreakdown', $body) ? $body['stregBreakdown'] : null;
+  if ($categoryIn !== null && (!is_string($categoryIn) || $categoryIn === '')) {
+    respond(400, ['error' => 'invalid_shape']);
+  }
+
+  $expenses0 = budget_load($budgetId, 'expenses.json', ['expenses' => []])['expenses'] ?? [];
+  $current = null;
+  foreach ($expenses0 as $e0) {
+    if (($e0['id'] ?? null) === $id) { $current = $e0; break; }
+  }
+  if ($current === null) respond(404, ['error' => 'not_found']);
+  $oldCategory = $current['category'] ?? null;
+  $newCategory = $categoryIn ?? $oldCategory;
+  $categoryChanged = $newCategory !== $oldCategory;
+
+  $categories = budget_load_categories($budgetId);
+  if ($categoryChanged && !in_array($newCategory, array_column($categories['expense'] ?? [], 'key'), true)) {
+    respond(409, ['error' => 'invalid_category']);
+  }
+
+  // Breakdowns follow the (possibly new) category, the same rules as
+  // budget_approve: Stregnskab needs a stregBreakdown, a category with
+  // subcategories a subBreakdown, any other category neither. Moving to a
+  // category that needs one requires it in the same call; moving away clears
+  // the one that no longer applies. A given breakdown is re-validated to sum
+  // to the (possibly just-edited) amount.
+  $setStreg = false; $cleanStregBreakdown = null;
+  $setSub = false;   $cleanSubBreakdown = null;
+  $mapBreakdownError = function ($errorCode, $prefix) {
+    if ($errorCode === 'breakdown_required') return $prefix . '_breakdown_required';
+    if ($errorCode === 'breakdown_mismatch') return $prefix . '_breakdown_mismatch';
+    return $errorCode;
+  };
+  if ($newCategory === budget_streg_category_key()) {
+    if ($subBreakdownIn !== null) respond(400, ['error' => 'invalid_shape']);
+    if ($stregBreakdownIn !== null) {
+      $stregKeys = array_column(streg_categories(budget_load($budgetId, 'streg.json', streg_default_doc())), 'key');
+      $result = budget_validate_breakdown_sum($stregBreakdownIn, $stregKeys, (float) $amount);
+      if ($result['errorCode'] !== null) respond(400, ['error' => $mapBreakdownError($result['errorCode'], 'streg')]);
+      $setStreg = true;
+      $cleanStregBreakdown = $result['breakdown'];
+    } elseif ($categoryChanged) {
+      respond(400, ['error' => 'streg_breakdown_required']);
     }
-    // A missing expense here just falls through to the main mutate below,
-    // which already 404s via $found — no need to duplicate that response.
-    if ($expenseCategory !== null) {
-      $categoryDef = budget_expense_category_def(budget_load_categories($budgetId), $expenseCategory);
-      $subKeys = array_column($categoryDef['subcategories'] ?? [], 'key');
+    if ($categoryChanged) $setSub = true;
+  } else {
+    if ($stregBreakdownIn !== null) respond(400, ['error' => 'invalid_shape']);
+    $categoryDef = budget_expense_category_def($categories, $newCategory);
+    $subKeys = array_column($categoryDef['subcategories'] ?? [], 'key');
+    if ($subBreakdownIn !== null) {
       if (empty($subKeys)) respond(400, ['error' => 'invalid_shape']);
       $result = budget_validate_breakdown_sum($subBreakdownIn, $subKeys, (float) $amount);
-      if ($result['errorCode'] !== null) {
-        $code = $result['errorCode'] === 'breakdown_required' ? 'sub_breakdown_required'
-          : ($result['errorCode'] === 'breakdown_mismatch' ? 'sub_breakdown_mismatch' : $result['errorCode']);
-        respond(400, ['error' => $code]);
-      }
+      if ($result['errorCode'] !== null) respond(400, ['error' => $mapBreakdownError($result['errorCode'], 'sub')]);
+      $setSub = true;
       $cleanSubBreakdown = $result['breakdown'];
+    } elseif ($categoryChanged) {
+      if (!empty($subKeys)) respond(400, ['error' => 'sub_breakdown_required']);
+      $setSub = true;
     }
+    if ($categoryChanged) $setStreg = true;
   }
+  $newAbbrev = $categoryChanged ? budget_category_abbrev($categories, $newCategory) : null;
 
   $found = false;
   budget_mutate($budgetId, 'expenses.json', ['expenses' => []],
-    function ($json) use ($id, $amount, $date, $paidBy, $transfer, $settled, $comment, $name, $phone, $deleted, $cleanSubBreakdown, &$found) {
+    function ($json) use ($id, $amount, $date, $paidBy, $transfer, $settled, $comment, $name, $phone, $deleted,
+                          $categoryChanged, $newCategory, $newAbbrev, $budgetId,
+                          $setStreg, $cleanStregBreakdown, $setSub, $cleanSubBreakdown, &$found) {
       // Bind &$e to a real variable, not the ($json['expenses'] ?? []) expression
       // — foreach-by-reference over a `??` result mutates a throwaway copy, so the
       // edit would silently not persist (handler still returns ok:true).
       $expenses = $json['expenses'] ?? [];
+      // Next bilag number in the new category, computed under the lock
+      // (max existing n + 1, like budget_next_n, so numbers are never reused).
+      $newN = 1;
+      if ($categoryChanged) {
+        foreach ($expenses as $other) {
+          if (($other['category'] ?? null) === $newCategory && isset($other['n']) && (int) $other['n'] >= $newN) {
+            $newN = (int) $other['n'] + 1;
+          }
+        }
+      }
       foreach ($expenses as &$e) {
         if (($e['id'] ?? null) === $id) {
+          if ($categoryChanged) {
+            $e['category'] = $newCategory;
+            $e['n']        = $newN;
+            $e['bilag']    = $newAbbrev . '_' . $newN;
+            // Rename the receipt to match the new bilag (best-effort, like
+            // budget_approve; never overwrites an existing file). The old
+            // number is left as a gap, the same as a deletion.
+            $oldRel = $e['receiptFile'] ?? '';
+            if ($oldRel !== '' && preg_match(budget_receipt_re(), $oldRel) && strpos($oldRel, 'pending/') !== 0) {
+              $receiptsDir = budget_receipts_dir($budgetId);
+              $ext = strtolower(pathinfo($oldRel, PATHINFO_EXTENSION));
+              $newRel = $newAbbrev . '_' . $newN . '.' . $ext;
+              if (preg_match(budget_receipt_re(), $newRel)
+                  && is_file($receiptsDir . '/' . $oldRel)
+                  && !file_exists($receiptsDir . '/' . $newRel)
+                  && @rename($receiptsDir . '/' . $oldRel, $receiptsDir . '/' . $newRel)) {
+                $e['receiptFile'] = $newRel;
+              }
+            }
+          }
+          if ($setStreg) $e['stregBreakdown'] = $cleanStregBreakdown;
           $e['amount']   = round((float) $amount, 2);
           $e['date']     = $date;
           $e['paidBy']   = trim($paidBy);
@@ -1947,9 +2024,7 @@ function budget_expense_update($body) {
           } else {
             unset($e['deletedAt']);
           }
-          if ($cleanSubBreakdown !== null) {
-            $e['subBreakdown'] = $cleanSubBreakdown;
-          }
+          if ($setSub) $e['subBreakdown'] = $cleanSubBreakdown;
           $found = true;
           break;
         }
