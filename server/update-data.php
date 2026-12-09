@@ -274,6 +274,7 @@ $FORMS_ACTIONS = [
   'forms_reorder'    => 'boss',   // Oversigt's drag-and-drop row order
   'forms_delete'     => 'boss',
   'forms_delete_response' => 'boss', // remove one response, not the whole form
+  'forms_delete_column' => 'admin', // erase one column's answers from every response, then hide it
   'templates_list'   => 'boss',
   'templates_save'   => 'boss',   // create (no id) or update (id given) a template
   'templates_delete' => 'boss',
@@ -3567,10 +3568,14 @@ function forms_save($body) {
     // writer of this field — carry it through unchanged on every ordinary
     // edit save, or a Rediger click on the builder would silently wipe it.
     $order = array_key_exists('order', $existing) ? $existing['order'] : null;
+    // Only forms_delete_column writes this, so carry it through the same
+    // way: a builder save must not bring an erased column back into view.
+    $hiddenColumns = is_array($existing['hiddenColumns'] ?? null) ? array_values($existing['hiddenColumns']) : [];
   } else {
     $id = forms_id();
     $createdAt = $now;
     $order = null; // unordered — sorts after every manually-ordered form, in creation order
+    $hiddenColumns = [];
   }
 
   $definition = [
@@ -3586,6 +3591,7 @@ function forms_save($body) {
     'createdAt' => $createdAt,
     'updatedAt' => $now,
     'order' => $order,
+    'hiddenColumns' => $hiddenColumns,
   ];
 
   $formDir = forms_form_dir($id);
@@ -3630,6 +3636,72 @@ function forms_delete_response($body) {
     $json['responses'] = array_values(array_filter($list, function ($r) use ($responseId) {
       return ($r['id'] ?? null) !== $responseId;
     }));
+    return $json;
+  });
+  respond(200, ['ok' => true]);
+}
+
+// Admin: erase one Svar column (a question, or one row of a grid question)
+// from every response, for sensitive answers that must go without losing
+// the rest of each response. The key is checked against the stored
+// definition, so only a real column can be named. Responses stay even when
+// nothing is left in them: connected sheets (Fællesspisning, Stregregnskab,
+// Fravær) know them by id. The question stays on the form; the key goes
+// into `hiddenColumns`, which the client hides only while the column has
+// no answers, so a later answer to a still-open form shows up again.
+function forms_delete_column($body) {
+  $formId = $body['formId'] ?? '';
+  if (!forms_valid_id($formId)) respond(400, ['error' => 'invalid_shape']);
+  $colKey = $body['colKey'] ?? '';
+  if (!is_string($colKey) || $colKey === '' || mb_strlen($colKey) > 200) respond(400, ['error' => 'invalid_shape']);
+  $dir = forms_form_dir($formId);
+  $def = forms_load($dir . '/definition.json', null);
+  if (!is_array($def)) respond(404, ['error' => 'not_found']);
+
+  $parts = explode('::', $colKey);
+  if (count($parts) > 2) respond(400, ['error' => 'invalid_shape']);
+  $fieldId = $parts[0];
+  $rowId = $parts[1] ?? null;
+  $fields = is_array($def['fields'] ?? null) ? $def['fields'] : [];
+  foreach ((is_array($def['sections'] ?? null) ? $def['sections'] : []) as $s) {
+    if (is_array($s['fields'] ?? null)) $fields = array_merge($fields, $s['fields']);
+  }
+  $field = null;
+  foreach ($fields as $f) {
+    if (is_array($f) && ($f['id'] ?? null) === $fieldId) { $field = $f; break; }
+  }
+  if ($field === null) respond(400, ['error' => 'invalid_shape']);
+  $isGrid = in_array($field['type'] ?? '', ['grid_single', 'grid_multi'], true);
+  // A grid's columns are its rows; any other question is exactly one column.
+  if ($isGrid !== ($rowId !== null)) respond(400, ['error' => 'invalid_shape']);
+  if ($isGrid) {
+    $rowIds = array_map(function ($r) { return $r['id'] ?? null; }, is_array($field['rows'] ?? null) ? $field['rows'] : []);
+    if (!in_array($rowId, $rowIds, true)) respond(400, ['error' => 'invalid_shape']);
+  }
+
+  forms_mutate($dir . '/responses.json', ['responses' => []], function ($json) use ($fieldId, $rowId) {
+    $list = is_array($json['responses'] ?? null) ? $json['responses'] : [];
+    foreach ($list as &$r) {
+      if (!is_array($r['answers'] ?? null)) continue;
+      if ($rowId === null) {
+        unset($r['answers'][$fieldId]);
+      } elseif (is_array($r['answers'][$fieldId] ?? null)) {
+        unset($r['answers'][$fieldId][$rowId]);
+        if (count($r['answers'][$fieldId]) === 0) unset($r['answers'][$fieldId]);
+      }
+      // An emptied answers map must stay a JSON object, not become [] (also
+      // one emptied by an earlier delete, which decodes back as an array).
+      if (count($r['answers']) === 0) $r['answers'] = new stdClass();
+    }
+    unset($r);
+    $json['responses'] = $list;
+    return $json;
+  });
+  forms_mutate($dir . '/definition.json', [], function ($json) use ($colKey) {
+    if (!is_array($json) || empty($json)) return $json;
+    $hidden = is_array($json['hiddenColumns'] ?? null) ? array_values($json['hiddenColumns']) : [];
+    if (!in_array($colKey, $hidden, true)) $hidden[] = $colKey;
+    $json['hiddenColumns'] = $hidden;
     return $json;
   });
   respond(200, ['ok' => true]);
@@ -3731,6 +3803,7 @@ function handle_forms($action, $body, $level) {
     case 'forms_reorder':    return forms_reorder($body);
     case 'forms_delete':     return forms_delete($body);
     case 'forms_delete_response': return forms_delete_response($body);
+    case 'forms_delete_column': return forms_delete_column($body);
     case 'templates_list':   return templates_list($body);
     case 'templates_save':   return templates_save($body);
     case 'templates_delete': return templates_delete($body);

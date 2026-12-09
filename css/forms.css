@@ -257,6 +257,12 @@
 @media (hover: hover) {
   .forms-pinnable-head:hover { color: var(--accent-warm-text); }
 }
+/* "Slet kolonne" in the column-title menu (admins only) reads as the
+   destructive choice next to Fastgør/Frigør. */
+.site-list-row.forms-col-menu-danger { color: var(--danger); }
+@media (hover: hover) {
+  .site-list-row.forms-col-menu-danger:hover { background: var(--danger-bg); }
+}
 
 /* Oversigt rows are draggable to reorder (see forms.js's formsWireDropHighlight/
    formsMoveListItem, duplicated from budget.js's own category-table drag-

@@ -2622,6 +2622,20 @@ function formsOpenDeleteResponseConfirm(submittedAtLabel, onConfirm) {
   actions.appendChild(confirmBtn);
 }
 
+function formsOpenDeleteColumnConfirm(label, responseCount, onConfirm) {
+  const { modal, form, actions, close } = siteOpenEditModal('Slet kolonne?');
+  modal.classList.add('forms-center-modal', 'site-confirm-modal');
+  const where = responseCount === 1 ? 'det ene svar' : `alle ${responseCount} svar`;
+  form.appendChild(el('p', 'forms-intro',
+    `Svarene i "${label}" slettes fra ${where}. Spørgsmålet bliver på formularen. Dette kan ikke fortrydes.`));
+  const cancelBtn = formsPillBtn('Annuller');
+  cancelBtn.addEventListener('click', close);
+  const confirmBtn = formsPillBtn('Slet', 'site-btn-danger');
+  confirmBtn.addEventListener('click', () => { close(); onConfirm(); });
+  actions.appendChild(cancelBtn);
+  actions.appendChild(confirmBtn);
+}
+
 // A never-filled-in field (blank question text — the only thing that
 // actually distinguishes "nothing to lose" here, same idea as
 // formsSectionIsEmpty) deletes instantly; anything else confirms first.
@@ -2899,13 +2913,20 @@ function formsApplyStickyColumns(table, pinnedKeys) {
   });
 }
 
-// Clicking a column title: a one-row menu to pin or unpin that column.
-function formsOpenStickyColMenu(th, isPinned, onToggle) {
+// Clicking a column title: a menu to pin or unpin that column, plus
+// "Slet kolonne" when `onDelete` is given (admins, answer columns only).
+function formsOpenStickyColMenu(th, isPinned, onToggle, onDelete) {
   const pop = el('div', 'site-field-pop site-dd-pop');
   const row = el('button', 'site-list-row', isPinned ? 'Frigør kolonne' : 'Fastgør kolonne');
   row.type = 'button';
   row.addEventListener('click', () => { close(); onToggle(); });
   pop.appendChild(row);
+  if (onDelete) {
+    const delRow = el('button', 'site-list-row forms-col-menu-danger', 'Slet kolonne');
+    delRow.type = 'button';
+    delRow.addEventListener('click', () => { close(); onDelete(); });
+    pop.appendChild(delRow);
+  }
   const close = siteOpenFieldPopup(th, pop);
 }
 
@@ -2999,7 +3020,7 @@ async function formsRenderResponsesScreen(root, formId) {
     };
   }
 
-  const columns = formsAnswerColumns(definition);
+  const columns = formsVisibleAnswerColumns(definition, responses);
   const wrap = el('div', 'forms-responses-wrap');
   // A stray mouseenter can leave the fixed tooltip anchored to a cell that
   // has since scrolled out from under it (the horizontal scrollbar moves
@@ -3011,10 +3032,24 @@ async function formsRenderResponsesScreen(root, formId) {
   headRow.appendChild(el('th', 'forms-response-action-cell')); // eye-button column, no label
   // Every labelled column can be pinned from its title (formsOpenStickyColMenu).
   let pinnedKeys = formsLoadStickyCols(formId);
+  // Admins can also delete an answer column (never Sendt), to erase
+  // sensitive answers without deleting whole responses.
+  const deleteColumn = (key, label) => {
+    formsOpenDeleteColumnConfirm(label, responses.length, async () => {
+      const del = await formsApi('forms_delete_column', { formId, colKey: key });
+      if (!del.ok) {
+        siteShowToast(del.message || 'Kunne ikke slette kolonnen.');
+        return;
+      }
+      formsSaveStickyCols(formId, pinnedKeys.filter((k) => k !== key));
+      formsGo({ name: 'responses', formId });
+    });
+  };
   const addPinnableHead = (key, label) => {
     const th = formsResponseCell('th', label);
     th.dataset.colKey = key;
     th.classList.add('forms-pinnable-head');
+    const canDelete = key !== FORMS_SENDT_COL_KEY && siteHasLevel('admin');
     th.addEventListener('click', () => {
       formsHideResponseTooltip();
       const isPinned = pinnedKeys.includes(key);
@@ -3022,7 +3057,7 @@ async function formsRenderResponsesScreen(root, formId) {
         pinnedKeys = isPinned ? pinnedKeys.filter((k) => k !== key) : [...pinnedKeys, key];
         formsSaveStickyCols(formId, pinnedKeys);
         formsApplyStickyColumns(table, pinnedKeys);
-      }));
+      }, canDelete ? () => deleteColumn(key, label) : null));
     });
     headRow.appendChild(th);
   };
@@ -3103,8 +3138,10 @@ async function formsRenderResponsesScreen(root, formId) {
 // Returns null when the form has no question a condition could use.
 function formsBuildResponseConditionsCard(definition, rowEls) {
   const allFields = formsAllFields(definition);
+  const responses = rowEls.map((x) => x.r);
   const eligible = allFields.filter((f) =>
-    FORMS_DEPENDENCY_CONTROL_TYPES.includes(f.type) && formsDependencyOptionsForField(f).length > 0);
+    FORMS_DEPENDENCY_CONTROL_TYPES.includes(f.type) && formsDependencyOptionsForField(f).length > 0
+    && !formsFieldHidden(definition, f, responses));
   if (eligible.length === 0) return null;
 
   // The shared collapsible card (siteCollapseHeading); closed on every visit.
@@ -3272,6 +3309,33 @@ function formsAnswerColumns(definition) {
   return columns;
 }
 
+// ── Deleted ("Slet kolonne") columns ─────
+// forms_delete_column erases a column's answers and adds its key to
+// definition.hiddenColumns. A listed column is hidden only while no response
+// answers it: on a form that is still open, a new answer brings it back
+// rather than vanishing unseen.
+function formsColumnHidden(definition, key, responses) {
+  const hidden = Array.isArray(definition.hiddenColumns) ? definition.hiddenColumns : [];
+  if (!hidden.includes(key)) return false;
+  const [fieldId, rowId] = key.split('::');
+  return !responses.some((r) => {
+    const v = r.answers ? r.answers[fieldId] : undefined;
+    if (rowId === undefined) return v !== undefined && v !== null;
+    return !!v && typeof v === 'object' && v[rowId] !== undefined && v[rowId] !== null;
+  });
+}
+
+function formsVisibleAnswerColumns(definition, responses) {
+  return formsAnswerColumns(definition).filter((c) => !formsColumnHidden(definition, c.key, responses));
+}
+
+// A question all of whose columns are hidden is left out of Statistik and
+// Betingelser, where it would only show up empty.
+function formsFieldHidden(definition, field, responses) {
+  const cols = formsColumnsForField(field);
+  return cols.length > 0 && cols.every((c) => formsColumnHidden(definition, c.key, responses));
+}
+
 // Grouped by section for the export modal's kanban-style column picker —
 // each section is its own group, in order. Deliberately excludes the
 // "Sendt" timestamp and any top-level field outside a section (the latter
@@ -3279,12 +3343,15 @@ function formsAnswerColumns(definition) {
 // definition.fields:[] — but excluded on principle either way): this
 // picker only ever offers real question columns, never picked by default.
 // A section with no fields is dropped (nothing to show as a column).
-function formsExportColumnGroups(definition) {
+function formsExportColumnGroups(definition, responses) {
   const groups = [];
   (Array.isArray(definition.sections) ? definition.sections : []).forEach((section, idx) => {
     const columns = [];
     for (const field of (Array.isArray(section.fields) ? section.fields : [])) {
-      for (const col of formsColumnsForField(field)) columns.push({ ...col, get: (r) => col.get(r.answers) });
+      for (const col of formsColumnsForField(field)) {
+        if (formsColumnHidden(definition, col.key, responses)) continue;
+        columns.push({ ...col, get: (r) => col.get(r.answers) });
+      }
     }
     if (columns.length > 0) groups.push({ title: (section.title || '').trim() || `Sektion ${idx + 1}`, columns });
   });
@@ -3347,7 +3414,7 @@ function formsRowMatchesFilters(filters, mode, answers) {
 // filter which rows are included based on one or more question-answer
 // conditions, scoped to only the questions currently selected as columns.
 function formsOpenExportModal(definition, responses) {
-  const groups = formsExportColumnGroups(definition);
+  const groups = formsExportColumnGroups(definition, responses);
   const allFields = formsAllFields(definition);
   const selectedKeys = new Set(); // nothing pre-selected — the admin opts in
 
@@ -3664,6 +3731,7 @@ async function formsRenderStatsScreen(root, formId) {
     if (pageDef.title) pageEl.appendChild(el('h3', 'forms-fillin-section-title', pageDef.title));
     if (pageDef.description) pageEl.appendChild(el('p', 'forms-intro', pageDef.description));
     for (const field of pageDef.fields) {
+      if (formsFieldHidden(definition, field, responses)) continue;
       pageEl.appendChild(siteEditField(field.label, formsRenderFieldStatsWidget(field, responses)));
     }
     body.appendChild(pageEl);
