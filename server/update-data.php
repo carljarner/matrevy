@@ -1799,14 +1799,26 @@ function budget_expense_add($body) {
     respond(400, ['error' => 'invalid_shape']);
   }
 
-  // A category with its own subcategories requires the amount to be divided
-  // across them up front — unlike Stregnskab's own stregBreakdown, which
-  // this direct-add path has never populated (a known, pre-existing gap
-  // left as-is; only this new, general mechanism is held to the stricter
-  // standard here).
+  // Same breakdown rules as budget_approve: a Stregnskab expense must be
+  // divided by drink type (stregBreakdown, what Stregregnskab's Priser
+  // derives Indkøb from), a category with its own subcategories across them
+  // (subBreakdown), any other category neither.
   $categoryDef = budget_expense_category_def($categories, $category);
+  $stregBreakdown = null;
   $subBreakdown = null;
-  if (!empty($categoryDef['subcategories'])) {
+  if ($category === budget_streg_category_key()) {
+    if (array_key_exists('subBreakdown', $body)) respond(400, ['error' => 'invalid_shape']);
+    $stregKeys = array_column(streg_categories(budget_load($budgetId, 'streg.json', streg_default_doc())), 'key');
+    $result = budget_validate_breakdown_sum($body['stregBreakdown'] ?? [], $stregKeys, (float) $amount);
+    if ($result['errorCode'] !== null) {
+      $code = $result['errorCode'] === 'breakdown_required' ? 'streg_breakdown_required'
+        : ($result['errorCode'] === 'breakdown_mismatch' ? 'streg_breakdown_mismatch' : $result['errorCode']);
+      respond(400, ['error' => $code]);
+    }
+    $stregBreakdown = $result['breakdown'];
+  } elseif (array_key_exists('stregBreakdown', $body)) {
+    respond(400, ['error' => 'invalid_shape']);
+  } elseif (!empty($categoryDef['subcategories'])) {
     $subKeys = array_column($categoryDef['subcategories'], 'key');
     $result = budget_validate_breakdown_sum($body['subBreakdown'] ?? [], $subKeys, (float) $amount);
     if ($result['errorCode'] !== null) {
@@ -1847,6 +1859,7 @@ function budget_expense_add($body) {
     'phone'       => trim($phone),
     'receiptFile' => $receiptRel,
     'approvedAt'  => date('c'),
+    'stregBreakdown' => $stregBreakdown,
     'subBreakdown' => $subBreakdown,
   ];
   budget_mutate($budgetId, 'expenses.json', ['expenses' => []], function ($json) use ($expense) {

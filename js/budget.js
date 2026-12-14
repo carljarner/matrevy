@@ -2695,67 +2695,102 @@ function openExpenseAddModal(root) {
   receiptInput.accept = 'image/*,application/pdf';
   form.appendChild(siteEditField('Kvittering (billede eller PDF, valgfrit)', receiptInput));
 
-  // Shown whenever the selected category has its own subcategories — the
-  // amount must be divided across them before the server will accept a
-  // direct add under such a category (see budget_expense_add). Same
-  // draft/rows/sum shape as openRequestEditModal's own generalized block.
+  // Breakdowns follow the selected category, like openExpenseEditModal:
+  // Stregnskab needs the amount divided by drink type (that's what lets
+  // Stregregnskab's Priser derive Indkøb, see stregComputeIndkobByKey), a
+  // category with subcategories a split by subcategory. The server refuses a
+  // direct add under either without a complete one (budget_expense_add).
+  const stregBreakdownDraft = {};
+  const stregBreakdownWrap = el('div', 'budget-streg-breakdown');
+  const stregBreakdownSumEl = el('div', 'budget-streg-breakdown-sum');
+
   const subBreakdownDraft = {};
   const subBreakdownWrap = el('div', 'budget-sub-breakdown');
   const subBreakdownSumEl = el('div', 'budget-sub-breakdown-sum');
 
+  function isStreg() {
+    return categorySelect.value === budgetStregCategoryKey();
+  }
+
   function currentSubcategories() {
+    if (isStreg()) return [];
     const def = budgetState.categories.expense.find((c) => c.key === categorySelect.value);
     return (def && def.subcategories) || [];
   }
 
-  function subBreakdownComplete() {
-    const subs = currentSubcategories();
-    if (subs.length === 0) return true;
-    const sum = subs.reduce((s, sub) => s + (Number(subBreakdownDraft[sub.key]) || 0), 0);
-    return Math.abs(sum - (parseAmount(amountInput.value) || 0)) <= 0.01;
+  function stregRows() {
+    return (stregState && Array.isArray(stregState.categories)) ? stregState.categories : [];
   }
 
-  function updateSubBreakdownSum() {
-    const sum = Object.values(subBreakdownDraft).reduce((s, v) => s + (Number(v) || 0), 0);
+  // Only the keys that belong to the current list count (the draft can hold
+  // values typed under a category picked earlier in this modal).
+  function draftSum(draft, items) {
+    return items.reduce((s, item) => s + (Number(draft[item.key]) || 0), 0);
+  }
+
+  function draftFor(draft, items) {
+    const out = {};
+    items.forEach((item) => {
+      const v = Number(draft[item.key]) || 0;
+      if (v > 0) out[item.key] = v;
+    });
+    return out;
+  }
+
+  function breakdownComplete(draft, items) {
+    return Math.abs(draftSum(draft, items) - (parseAmount(amountInput.value) || 0)) <= 0.01;
+  }
+
+  function paintSum(sumEl, draft, items) {
     const amount = parseAmount(amountInput.value) || 0;
-    subBreakdownSumEl.textContent = `Mangler at fordele: ${formatKr(amount - sum)}`;
-    subBreakdownSumEl.classList.toggle('budget-negative', Math.abs(sum - amount) > 0.01);
+    const sum = draftSum(draft, items);
+    sumEl.textContent = `Mangler at fordele: ${formatKr(amount - sum)}`;
+    sumEl.classList.toggle('budget-negative', Math.abs(sum - amount) > 0.01);
   }
 
-  function renderSubBreakdownRows() {
-    const rows = el('div', 'budget-sub-breakdown-rows');
-    currentSubcategories().forEach((sub) => {
-      const row = el('div', 'budget-sub-breakdown-row');
-      row.appendChild(el('span', 'budget-sub-breakdown-label', sub.label));
+  function renderBreakdown(wrap, prefix, draft, items, sumEl) {
+    const rows = el('div', `${prefix}-rows`);
+    items.forEach((item) => {
+      const row = el('div', `${prefix}-row`);
+      row.appendChild(el('span', `${prefix}-label`, item.label));
       const input = el('input');
       input.type = 'text';
       input.inputMode = 'decimal';
-      const existing = subBreakdownDraft[sub.key];
+      const existing = draft[item.key];
       input.value = existing != null ? String(existing).replace('.', ',') : '';
       input.addEventListener('input', () => {
-        subBreakdownDraft[sub.key] = parseAmount(input.value) || 0;
-        updateSubBreakdownSum();
+        draft[item.key] = parseAmount(input.value) || 0;
+        paintSum(sumEl, draft, items);
       });
       row.appendChild(input);
       rows.appendChild(row);
     });
-    subBreakdownWrap.textContent = '';
-    subBreakdownWrap.appendChild(el('h3', 'budget-sub-breakdown-title', 'Fordeling af beløb'));
-    subBreakdownWrap.appendChild(rows);
-    subBreakdownWrap.appendChild(subBreakdownSumEl);
-    updateSubBreakdownSum();
+    wrap.textContent = '';
+    wrap.appendChild(el('h3', `${prefix}-title`, 'Fordeling af beløb'));
+    wrap.appendChild(rows);
+    wrap.appendChild(sumEl);
+    paintSum(sumEl, draft, items);
   }
 
-  function updateSubBreakdownVisibility() {
+  function updateBreakdownVisibility() {
+    const streg = isStreg();
+    stregBreakdownWrap.style.display = streg ? '' : 'none';
+    if (streg) renderBreakdown(stregBreakdownWrap, 'budget-streg-breakdown', stregBreakdownDraft, stregRows(), stregBreakdownSumEl);
+
     const subs = currentSubcategories();
     subBreakdownWrap.style.display = subs.length > 0 ? '' : 'none';
-    if (subs.length > 0) renderSubBreakdownRows();
+    if (subs.length > 0) renderBreakdown(subBreakdownWrap, 'budget-sub-breakdown', subBreakdownDraft, subs, subBreakdownSumEl);
   }
 
+  form.appendChild(stregBreakdownWrap);
   form.appendChild(subBreakdownWrap);
-  categorySelect.addEventListener('change', updateSubBreakdownVisibility);
-  amountInput.addEventListener('input', updateSubBreakdownSum);
-  updateSubBreakdownVisibility();
+  categorySelect.addEventListener('change', updateBreakdownVisibility);
+  amountInput.addEventListener('input', () => {
+    if (isStreg()) paintSum(stregBreakdownSumEl, stregBreakdownDraft, stregRows());
+    const subs = currentSubcategories();
+    if (subs.length > 0) paintSum(subBreakdownSumEl, subBreakdownDraft, subs);
+  });
+  updateBreakdownVisibility();
 
   const confirmBtn = budgetPillBtn('Tilføj', 'site-btn-success');
   confirmBtn.addEventListener('click', async () => {
@@ -2763,7 +2798,15 @@ function openExpenseAddModal(root) {
     if (!categorySelect.value) { error.textContent = 'Vælg en kategori.'; return; }
     if (!(amount > 0)) { error.textContent = 'Angiv et gyldigt beløb.'; return; }
     if (!paidByInput.value.trim()) { error.textContent = 'Angiv udlægsholder.'; return; }
-    if (!subBreakdownComplete()) { error.textContent = 'Fordel hele beløbet på underkategorier.'; return; }
+    const subs = currentSubcategories();
+    if (isStreg()) {
+      if (stregRows().length === 0) { error.textContent = 'Stregregnskabet har ingen drikkevarer at fordele på.'; return; }
+      if (!breakdownComplete(stregBreakdownDraft, stregRows())) { error.textContent = 'Fordel hele beløbet på drikkevarer.'; return; }
+    }
+    if (subs.length > 0 && !breakdownComplete(subBreakdownDraft, subs)) {
+      error.textContent = 'Fordel hele beløbet på underkategorier.';
+      return;
+    }
     confirmBtn.disabled = true;
     error.textContent = '';
     let receiptBase64 = '';
@@ -2795,7 +2838,8 @@ function openExpenseAddModal(root) {
       receiptBase64,
       receiptExt,
       budgetId: budgetViewId,
-      ...(currentSubcategories().length > 0 ? { subBreakdown: { ...subBreakdownDraft } } : {}),
+      ...(isStreg() ? { stregBreakdown: draftFor(stregBreakdownDraft, stregRows()) } : {}),
+      ...(subs.length > 0 ? { subBreakdown: draftFor(subBreakdownDraft, subs) } : {}),
     });
     if (result.ok) {
       close();
