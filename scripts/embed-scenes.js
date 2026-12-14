@@ -186,6 +186,7 @@ const ICS_CATEGORY_LABELS = {
   manus: 'Manus',
   ove: 'Øvning',
   forestilling: 'Forestilling',
+  andrerevyer: "Andre Revy'er",
   deadline: 'Deadline',
   andet: 'Andet',
 };

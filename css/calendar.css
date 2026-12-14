@@ -159,12 +159,14 @@
 .cal-cat-manus          { border-left-color: var(--cat-green); } /* Manus — green */
 .cal-cat-ove            { border-left-color: var(--cat-yellow); } /* Øvning — yellow */
 .cal-cat-forestilling   { border-left-color: var(--cat-red); } /* Forestilling — red */
+.cal-cat-andrerevyer    { border-left-color: var(--cat-pink); } /* Andre Revy'er — pink */
 .cal-cat-deadline       { border-left-color: var(--cat-blue); } /* Deadline — blue */
 .cal-cat-andet          { border-left-color: var(--cat-purple); } /* Andet — purple */
 
 .cal-chip.cal-cat-manus         { background: var(--cat-green-bg); }
 .cal-chip.cal-cat-ove           { background: var(--cat-yellow-bg); }
 .cal-chip.cal-cat-forestilling  { background: var(--cat-red-bg); }
+.cal-chip.cal-cat-andrerevyer   { background: var(--cat-pink-bg); }
 .cal-chip.cal-cat-deadline      { background: var(--cat-blue-bg); }
 .cal-chip.cal-cat-andet         { background: var(--cat-purple-bg); }
 
@@ -180,6 +182,7 @@
 .cal-dot.cal-cat-manus         { background: var(--cat-green); }
 .cal-dot.cal-cat-ove           { background: var(--cat-yellow); }
 .cal-dot.cal-cat-forestilling  { background: var(--cat-red); }
+.cal-dot.cal-cat-andrerevyer   { background: var(--cat-pink); }
 .cal-dot.cal-cat-deadline      { background: var(--cat-blue); }
 .cal-dot.cal-cat-andet         { background: var(--cat-purple); }
 

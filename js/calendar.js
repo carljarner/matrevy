@@ -20,6 +20,7 @@ const CAL_CATEGORIES = {
   manus:        { label: 'Manus' },
   ove:          { label: 'Øvning' },
   forestilling: { label: 'Forestilling' },
+  andrerevyer:  { label: "Andre Revy'er" },
   andet:        { label: 'Andet' },
 };
 
