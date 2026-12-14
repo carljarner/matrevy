@@ -40,30 +40,23 @@
   grid-template-columns: 1fr 1fr 1fr;
 }
 
-/* Forbind til formular: title, then status + button on one line. */
-.streg-connect-card h2 {
-  margin: 0 0 0.75rem;
+/* Forbind til formular: title + button on one line (.card-head), the
+   status below at full width, wrapping a long form title. */
+.streg-connect-card .card-head {
+  margin-bottom: 0.75rem;
 }
-.streg-connect-row {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
+.streg-connect-card .card-head .btn-small {
+  flex: none;
 }
 .streg-connect-status {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  margin: 0;
   font-size: 0.85rem;
   color: var(--text-muted);
+  overflow-wrap: anywhere;
 }
 .streg-connect-status-on {
   color: var(--text);
   font-weight: 600;
-}
-.streg-connect-row .btn-small {
-  flex: none;
 }
 .budget-columns.streg-top:has(> .streg-prices-collapsed) {
   align-items: stretch;

@@ -3461,24 +3461,20 @@ function stregRefreshConnectCard() {
 // sees only the status.
 function buildStregConnectCard() {
   const card = el('section', 'card streg-connect-card');
-  card.appendChild(el('h2', null, 'Forbind til formular'));
+  // Button beside the title (top right), so the status line below has the
+  // card's full width and a long form title shows whole, wrapping if needed.
+  const head = el('div', 'card-head');
+  head.appendChild(el('h2', null, 'Forbind til formular'));
   const connection = stregState.connection;
-  const row = el('div', 'streg-connect-row');
-  const statusText = connection ? `Forbundet til: ${connection.formTitle || 'formular'}` : 'Ikke forbundet';
-  const status = el('span', 'streg-connect-status' + (connection ? ' streg-connect-status-on' : ''), statusText);
-  // A long form title is cut off with an ellipsis; the tooltip has it all.
-  status.addEventListener('mouseenter', () => {
-    if (status.scrollWidth > status.clientWidth) budgetShowFieldTooltip(status, statusText);
-  });
-  status.addEventListener('mouseleave', budgetHideFieldTooltip);
-  row.appendChild(status);
   if (!budgetReadOnly()) {
     const btn = el('button', 'btn-small', connection ? 'Skift forbindelse' : 'Forbind');
     btn.type = 'button';
     btn.addEventListener('click', () => stregOpenConnectModal());
-    row.appendChild(btn);
+    head.appendChild(btn);
   }
-  card.appendChild(row);
+  card.appendChild(head);
+  card.appendChild(el('p', 'streg-connect-status' + (connection ? ' streg-connect-status-on' : ''),
+    connection ? `Forbundet til: ${connection.formTitle || 'formular'}` : 'Ikke forbundet'));
   return card;
 }
 
@@ -4034,7 +4030,7 @@ async function stregOpenConnectModal() {
   modal.classList.add('streg-connect-modal');
 
   // The connected form's title, right under the modal's title (the top
-  // row's card shows it too, cut off when long).
+  // row's card shows it too).
   const currentConnection = stregState.connection;
   if (currentConnection) {
     form.appendChild(el('p', 'streg-connect-current',
