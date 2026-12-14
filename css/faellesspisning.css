@@ -141,6 +141,19 @@
   font-weight: 600;
 }
 
+/* Egenbetaling's amount: room for a five-digit sum with øre, as tall as
+   the dropdown above it (.site-toolbar-control). */
+.faelles-egenbetaling-field {
+  margin-bottom: 0;
+}
+.faelles-egenbetaling-field input {
+  width: 8rem;
+  height: 2rem;
+  padding: 0 0.6rem;
+  font-size: 0.85rem;
+  text-align: right;
+}
+
 /* As wide as its text, beside the label (.site-toolbar-control). */
 .faelles-boss-select {
   flex: 0 0 auto;

@@ -433,6 +433,7 @@ async function faellesLoad(root) {
     subNotice: typeof result.data.subNotice === 'string' ? result.data.subNotice : '',
     closeTime: faellesValidCloseTime(result.data.closeTime),
     columnWidths: (result.data.columnWidths && typeof result.data.columnWidths === 'object') ? result.data.columnWidths : {},
+    egenbetaling: Number(result.data.egenbetaling) || 0,
     updatedAt: result.data.updatedAt || null,
   };
   faellesRender(root);
@@ -753,7 +754,73 @@ function faellesBuildBossBox(root) {
   modeSection.appendChild(modeRow);
   body.appendChild(modeSection);
 
+  if (faellesIsAdmin()) body.appendChild(faellesBuildEgenbetalingSection());
+
   return card;
+}
+
+// ── Egenbetaling (admin, in the Boss Box) ─────────────────────
+// Only the amount is set here. What it comes to per meal and per person is
+// shown on Budget's Stregregnskab (the Mad column), deliberately not on
+// this page, where every revyst can see the sheet.
+function faellesFormatAmount(n) {
+  // No thousands separator, so the shown value parses back unchanged.
+  return n ? n.toLocaleString('da-DK', { minimumFractionDigits: 0, maximumFractionDigits: 2, useGrouping: false }) : '';
+}
+
+function faellesBuildEgenbetalingSection() {
+  const section = el('div', 'faelles-boss-section');
+  section.appendChild(el('h3', null, 'Egenbetaling'));
+  section.appendChild(el('p', 'faelles-boss-hint',
+    'Beløbet fordeles ligeligt på alle måltider i madarket, så hvert måltid koster det samme for alle. '
+    + 'Hvad hver person skal betale, står under Stregregnskab på Budget-siden.'));
+  const row = el('div', 'faelles-boss-field');
+  const label = el('label', 'faelles-boss-label', 'Beløb i alt');
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.inputMode = 'decimal';
+  input.id = 'faelles-egenbetaling';
+  input.className = 'faelles-egenbetaling-input';
+  input.placeholder = '0';
+  input.value = faellesFormatAmount(faellesState.egenbetaling);
+  label.htmlFor = input.id;
+  const save = async () => {
+    const raw = input.value.trim();
+    const amount = raw === '' ? 0 : Number(raw.replace(/\s/g, '').replace(',', '.'));
+    if (!Number.isFinite(amount) || amount < 0) {
+      siteShowToast('Skriv et beløb i kroner, fx 2500 eller 2500,50.');
+      input.value = faellesFormatAmount(faellesState.egenbetaling);
+      return;
+    }
+    if (Math.round(amount * 100) === Math.round(faellesState.egenbetaling * 100)) {
+      input.value = faellesFormatAmount(faellesState.egenbetaling);
+      return;
+    }
+    const result = await faellesApi('faelles_set_egenbetaling', { amount });
+    if (!result.ok) {
+      input.value = faellesFormatAmount(faellesState.egenbetaling);
+      if (result.message) siteShowToast(result.message);
+      return;
+    }
+    faellesState.egenbetaling = Number(result.data.egenbetaling) || 0;
+    input.value = faellesFormatAmount(faellesState.egenbetaling);
+    siteShowToast('Egenbetaling gemt');
+  };
+  input.addEventListener('change', save);
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); input.blur(); }
+    if (e.key === 'Escape') {
+      input.value = faellesFormatAmount(faellesState.egenbetaling);
+      input.blur();
+    }
+  });
+  // The boxed .edit-field look (a wrapper class), matching the dropdown
+  // above it rather than an unboxed in-place field.
+  const box = el('span', 'edit-field faelles-egenbetaling-field');
+  box.appendChild(input);
+  row.append(label, box, el('span', 'faelles-boss-label', 'kr.'));
+  section.appendChild(row);
+  return section;
 }
 
 function faellesBuildTable(root) {

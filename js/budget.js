@@ -598,21 +598,31 @@ async function loadAndRenderAdmin(root, { showLoading = true } = {}) {
 
   renderBudgetModeTabs(root);
 
+  // Streg mode: the collapsible Priser card, the Formularer connection and
+  // the year toolbar share the top row, in that order, and the grid gets the full width below them, since its Drikke/
+  // Mad/I alt columns need the room. Betalte udgifter (irrelevant to bar
+  // tallying) is hidden entirely.
+  if (budgetStregMode) {
+    await stregMadEnsureLoaded();
+    const top = el('div', 'budget-columns streg-top');
+    root.appendChild(top);
+    renderStregPricesCard(top);
+    top.appendChild(buildStregConnectCard());
+    renderYearToolbar(top);
+    renderStregSheetCard(root);
+    return;
+  }
+
   // Budget + right column (the year toolbar above Afventende udlæg) sit
-  // side by side. In streg mode the Budget card is replaced by the
-  // stregregnskab grid, Afventende udlæg is replaced by the Priser card,
-  // and Betalte udgifter (irrelevant to bar tallying) is hidden entirely —
-  // the year toolbar is the only piece that never changes between modes.
+  // side by side, Betalte udgifter below.
   const cols = el('div', 'budget-columns');
   root.appendChild(cols);
-  if (budgetStregMode) renderStregSheetCard(cols);
-  else renderBudgetSheet(cols);
+  renderBudgetSheet(cols);
   const rightCol = el('div', 'budget-col-right');
   cols.appendChild(rightCol);
   renderYearToolbar(rightCol);
-  if (budgetStregMode) renderStregPricesCard(rightCol);
-  else renderPendingSection(rightCol);
-  if (!budgetStregMode) renderPaidSection(root);
+  renderPendingSection(rightCol);
+  renderPaidSection(root);
   budgetSyncPendingColumnHeight();
 }
 
@@ -3321,14 +3331,155 @@ function stregRowBetaling(row, perUnit) {
   }, 0);
 }
 
+// ── Stregregnskab: Mad (Fællesspisning's Egenbetaling) ───────
+// An admin sets one total on Fællesspisning (Boss Box → Egenbetaling). It
+// is split evenly over every ticked meal in that sheet, so a meal costs
+// the same on every day and for every person, and each person owes their
+// number of meals times that price. Fællesspisning has one sheet for the
+// current half-year rather than one per budget, so the Mad column is only
+// filled in for the active budget; any other budget shows "-".
+//
+// Which meals are ticked is worked out here exactly as faellesspisning.js
+// does it (that file isn't loaded on this page; the copies below follow
+// faellesRehearsalColumns/faellesDayDefault/faellesIsDayChecked, keep them
+// in sync). Day columns come from calendar-data.js, which budget.html
+// loads for this alone.
+let stregMadDoc = null; // faelles_read's reply, or null (not the active budget, or the read failed)
+
+async function stregMadEnsureLoaded() {
+  stregMadDoc = null;
+  if (budgetActiveId == null || budgetViewId !== budgetActiveId) return;
+  const result = await budgetApi('faelles_read', {});
+  if (result.ok) stregMadDoc = result.data;
+}
+
+function stregMadHalfYearRange() {
+  const today = (typeof todayIso === 'function') ? todayIso() : new Date().toISOString().slice(0, 10);
+  const year = today.slice(0, 4);
+  const isH1 = Number(today.slice(5, 7)) <= 6;
+  return isH1 ? { start: `${year}-01-01`, end: `${year}-06-30` } : { start: `${year}-07-01`, end: `${year}-12-31` };
+}
+
+// One column per date: {date, ids} (every Kalender/extra day id on it).
+function stregMadColumns(doc) {
+  const hidden = doc.hiddenDays || [];
+  const range = stregMadHalfYearRange();
+  const inRange = (date) => date >= range.start && date <= range.end;
+  const override = (typeof siteLoadOverride === 'function') ? siteLoadOverride('calendar') : null;
+  const events = override || ((typeof CALENDAR_DATA !== 'undefined' && Array.isArray(CALENDAR_DATA)) ? CALENDAR_DATA : []);
+  const days = events
+    .filter((ev) => (ev.category === 'ove' || ev.category === 'forestilling') && !hidden.includes(ev.id) && inRange(ev.date))
+    .map((ev) => ({ id: ev.id, date: ev.date }))
+    .concat((doc.extraDays || []).filter((d) => inRange(d.date)).map((d) => ({ id: d.id, date: d.date })));
+  const byDate = new Map();
+  days.forEach((d) => {
+    if (!byDate.has(d.date)) byDate.set(d.date, []);
+    byDate.get(d.date).push(d.id);
+  });
+  return [...byDate.keys()].sort().map((date) => ({ date, ids: byDate.get(date) }));
+}
+
+function stregMadIsChecked(row, col) {
+  const overrides = (row.dayOverrides && typeof row.dayOverrides === 'object') ? row.dayOverrides : {};
+  for (const id of col.ids) {
+    if (Object.prototype.hasOwnProperty.call(overrides, id)) return !!overrides[id];
+  }
+  if (row.attendanceMode === 'in') return false;
+  // A row without createdAt counts as joining today, as on Fællesspisning.
+  const joined = row.createdAt ? String(row.createdAt).slice(0, 10)
+    : ((typeof todayIso === 'function') ? todayIso() : new Date().toISOString().slice(0, 10));
+  return col.date >= joined;
+}
+
+function stregMadNormName(navn) {
+  return String(navn || '').trim().replace(/\s+/g, ' ').toLocaleLowerCase('da');
+}
+
+// Each Fællesspisning person's food share, matched to a grid row: first by
+// the Formularer response both rows were synced from, else by name. Returns
+// {byRow: Map(grid row → kr), unmatched: [{navn, amount}]}, or null when
+// there's nothing to show (no Egenbetaling set, not the active budget).
+// `rows` is the grid's working copy; a draft row has no `source`, so it's
+// looked up on the saved row with the same id.
+function stregMadByRow(rows) {
+  const doc = stregMadDoc;
+  const total = doc ? Number(doc.egenbetaling) || 0 : 0;
+  if (!doc || total <= 0) return null;
+  const columns = stregMadColumns(doc);
+  const people = (doc.rows || []).map((r) => ({
+    row: r,
+    meals: columns.reduce((n, col) => n + (stregMadIsChecked(r, col) ? 1 : 0), 0),
+  }));
+  const totalMeals = people.reduce((n, p) => n + p.meals, 0);
+  const byRow = new Map();
+  const unmatched = [];
+  if (totalMeals === 0) return { byRow, unmatched };
+  const perMeal = total / totalMeals;
+
+  const bySource = new Map();
+  const byName = new Map();
+  rows.forEach((r) => {
+    const saved = r.id ? stregState.rows.find((s) => s.id === r.id) : null;
+    const src = saved && saved.source;
+    if (src && src.formId && src.responseId) bySource.set(`${src.formId}/${src.responseId}`, r);
+    const name = stregMadNormName(r.navn);
+    if (name && !byName.has(name)) byName.set(name, r);
+  });
+
+  people.forEach((p) => {
+    if (p.meals === 0) return;
+    const amount = p.meals * perMeal;
+    const src = p.row.source;
+    const navn = (p.row.answers && p.row.answers.navn) || '';
+    const target = (src && src.formId && src.responseId && bySource.get(`${src.formId}/${src.responseId}`))
+      || byName.get(stregMadNormName(navn));
+    if (target) byRow.set(target, (byRow.get(target) || 0) + amount);
+    else unmatched.push({ navn: navn.trim() || 'Uden navn', amount });
+  });
+  unmatched.sort((a, b) => a.navn.localeCompare(b.navn, 'da', { sensitivity: 'base' }));
+  return { byRow, unmatched };
+}
+
 // Structural change (category add/remove/reorder, form connected/
-// disconnected) — rebuilds both cards outright.
+// disconnected) — rebuilds every Stregregnskab card outright.
 function stregRefreshCards() {
   const oldSheet = document.querySelector('.streg-sheet-card');
   if (oldSheet) oldSheet.replaceWith(buildStregSheetCard());
   const oldPrices = document.querySelector('.streg-prices-card');
   if (oldPrices) oldPrices.replaceWith(buildStregPricesCard());
+  stregRefreshConnectCard();
   budgetSyncPendingColumnHeight();
+}
+
+function stregRefreshConnectCard() {
+  const old = document.querySelector('.streg-connect-card');
+  if (old) old.replaceWith(buildStregConnectCard());
+}
+
+// The middle card of the top row: which Formularer form the names come
+// from, and the button that opens stregOpenConnectModal. Read-only (boss)
+// sees only the status.
+function buildStregConnectCard() {
+  const card = el('section', 'card streg-connect-card');
+  card.appendChild(el('h2', null, 'Forbind til formular'));
+  const connection = stregState.connection;
+  const row = el('div', 'streg-connect-row');
+  const statusText = connection ? `Forbundet til: ${connection.formTitle || 'formular'}` : 'Ikke forbundet';
+  const status = el('span', 'streg-connect-status' + (connection ? ' streg-connect-status-on' : ''), statusText);
+  // A long form title is cut off with an ellipsis; the tooltip has it all.
+  status.addEventListener('mouseenter', () => {
+    if (status.scrollWidth > status.clientWidth) budgetShowFieldTooltip(status, statusText);
+  });
+  status.addEventListener('mouseleave', budgetHideFieldTooltip);
+  row.appendChild(status);
+  if (!budgetReadOnly()) {
+    const btn = el('button', 'btn-small', connection ? 'Skift forbindelse' : 'Forbind');
+    btn.type = 'button';
+    btn.addEventListener('click', () => stregOpenConnectModal());
+    row.appendChild(btn);
+  }
+  card.appendChild(row);
+  return card;
 }
 
 // Rebuilds only the grid card — used by its own Rediger/Annuller/Gem/
@@ -3371,20 +3522,12 @@ function buildStregSheetCard() {
     stregSheetDraft = stregState.rows.map((r) => ({ id: r.id, navn: r.navn || '', counts: { ...(r.counts || {}) }, paid: !!r.paid }));
   }
   const draft = stregSheetDraft;
-  const connectBtn = el('button', 'btn-small');
-
-  // Just "Forbind"/"Forbundet" at every width — the connected form's own
-  // title (however long) now shows inside the connect modal instead (see
-  // stregOpenConnectModal's own "Forbundet til: …" line below).
-  connectBtn.type = 'button';
-  connectBtn.textContent = stregState.connection ? 'Forbundet' : 'Forbind';
-  connectBtn.addEventListener('click', () => stregOpenConnectModal());
-  if (!budgetReadOnly()) head.appendChild(connectBtn);
-
   const wrap = el('div', 'streg-table-wrap');
-  const sheet = stregBuildTable(draft);
+  const madNote = el('p', 'site-hint streg-mad-note');
+  const sheet = stregBuildTable(draft, madNote);
   wrap.appendChild(sheet);
   card.appendChild(wrap);
+  card.appendChild(madNote);
   // The header row follows the page down a long sheet.
   siteStickyHead(sheet.tHead);
 
@@ -3467,14 +3610,27 @@ function stregAddPlusBtn(title, onClick) {
 // order — adding/removing/reordering a column happens exclusively in the
 // Priser card (buildStregPricesCard), never from the grid itself; this
 // table just follows along. `rows` is the working copy (stregSheetDraft).
-function stregBuildTable(rows) {
-  const betalingCells = new Map(); // draft row object -> its Betaling <td>, scoped to this one render
+// After the drink columns come three fixed ones: Drikke (the tallies'
+// price), Mad (the row's share of Fællesspisning's Egenbetaling, see
+// stregMadByRow) and I alt. `madNote` lists food shares that found no row.
+function stregBuildTable(rows, madNote) {
+  const betalingCells = new Map(); // draft row object -> {drikke, mad, total} <td>s, scoped to this one render
 
   function recomputeAll() {
     const perUnit = stregComputePricePerUnit(rows);
-    betalingCells.forEach((cell, row) => {
-      cell.textContent = formatKr(stregRowBetaling(row, perUnit));
+    const mad = stregMadByRow(rows);
+    betalingCells.forEach((cells, row) => {
+      const drikke = stregRowBetaling(row, perUnit);
+      const food = mad ? (mad.byRow.get(row) || 0) : 0;
+      cells.drikke.textContent = formatKr(drikke);
+      cells.mad.textContent = mad ? formatKr(food) : '-';
+      cells.total.textContent = formatKr(drikke + food);
     });
+    const missing = mad ? mad.unmatched : [];
+    madNote.textContent = missing.length
+      ? 'Mad for personer fra Fællesspisning uden en række her: '
+        + missing.map((m) => `${m.navn} (${formatKr(m.amount)})`).join(', ') + '.'
+      : '';
   }
 
   const table = el('table', 'streg-table site-sheet site-sheet-lines');
@@ -3485,7 +3641,9 @@ function stregBuildTable(rows) {
   stregState.categories.forEach((c) => {
     headRow.appendChild(el('th', 'streg-col-count', c.label));
   });
-  headRow.appendChild(el('th', 'streg-col-betaling', 'Betaling'));
+  headRow.appendChild(el('th', 'streg-col-money streg-col-drikke', 'Drikke'));
+  headRow.appendChild(el('th', 'streg-col-money', 'Mad'));
+  headRow.appendChild(el('th', 'streg-col-money streg-col-betaling', 'I alt'));
   if (!budgetReadOnly()) headRow.appendChild(el('th', '', ''));
   thead.appendChild(headRow);
   table.appendChild(thead);
@@ -3504,7 +3662,7 @@ function stregBuildTable(rows) {
 
   const addRow = el('tr', 'streg-add-row');
   const addCell = el('td', 'streg-add-row-plus-cell');
-  addCell.colSpan = 2 + stregState.categories.length;
+  addCell.colSpan = 4 + stregState.categories.length;
   addCell.appendChild(stregAddPlusBtn('Tilføj række', () => {
     const draftRow = { id: null, navn: '', counts: {}, paid: false };
     rows.push(draftRow);
@@ -3536,7 +3694,7 @@ function stregRenderRow(row, betalingCells, recomputeAll, rows) {
 
   // Marks a row as paid — saved like any other field; only reset by
   // Nulstil (a full clear) or a Formularer sync recreating the row.
-  // Toggles the Betaling cell's own strike-through/weight below.
+  // Toggles the Drikke/Mad/I alt cells' strike-through below.
   const paidCheckbox = document.createElement('input');
   paidCheckbox.type = 'checkbox';
   paidCheckbox.className = 'streg-paid-checkbox';
@@ -3545,7 +3703,7 @@ function stregRenderRow(row, betalingCells, recomputeAll, rows) {
   paidCheckbox.disabled = budgetReadOnly();
   paidCheckbox.addEventListener('change', () => {
     row.paid = paidCheckbox.checked;
-    betalingTd.classList.toggle('streg-paid', row.paid);
+    moneyTds.forEach((td) => td.classList.toggle('streg-paid', row.paid));
     stregCommitRow(row, { paid: row.paid });
   });
   navnWrap.appendChild(paidCheckbox);
@@ -3557,6 +3715,8 @@ function stregRenderRow(row, betalingCells, recomputeAll, rows) {
   navnInput.placeholder = 'Påkrævet';
   navnInput.addEventListener('input', () => {
     row.navn = navnInput.value;
+    // Mad is matched to a row by name, so a rename can move it.
+    recomputeAll();
   });
   // Commits on change (= blur after an edit). The server refuses an empty
   // Navn, so clearing a saved row's name puts the saved one back; a new
@@ -3603,7 +3763,7 @@ function stregRenderRow(row, betalingCells, recomputeAll, rows) {
     input.step = '1';
     input.inputMode = 'numeric';
     input.value = val ? String(val) : '';
-    // Recomputes on every keystroke (instant Betaling/STREGPRIS feedback)
+    // Recomputes on every keystroke (instant Drikke/I alt feedback)
     // without reformatting the field's own live value — only 'blur'
     // normalizes what's displayed, so typing "10" doesn't get clobbered
     // mid-entry by a premature round-trip through Math.round.
@@ -3626,10 +3786,15 @@ function stregRenderRow(row, betalingCells, recomputeAll, rows) {
     tr.appendChild(td);
   });
 
-  const betalingTd = el('td', 'streg-col-betaling');
-  if (row.paid) betalingTd.classList.add('streg-paid');
-  betalingCells.set(row, betalingTd);
-  tr.appendChild(betalingTd);
+  const drikkeTd = el('td', 'streg-col-money streg-col-drikke');
+  const madTd = el('td', 'streg-col-money');
+  const betalingTd = el('td', 'streg-col-money streg-col-betaling');
+  const moneyTds = [drikkeTd, madTd, betalingTd];
+  moneyTds.forEach((td) => {
+    if (row.paid) td.classList.add('streg-paid');
+    tr.appendChild(td);
+  });
+  betalingCells.set(row, { drikke: drikkeTd, mad: madTd, total: betalingTd });
   if (budgetReadOnly()) return tr;
 
   const removeTd = el('td');
@@ -3778,6 +3943,7 @@ function stregOpenResetConfirm() {
     stregSheetDraft = null;
     close();
     stregRefreshSheetCard();
+    stregRefreshConnectCard();
     if (stregPriceRefreshComputed) stregPriceRefreshComputed();
   });
   actions.appendChild(cancelBtn);
@@ -3792,7 +3958,7 @@ function stregOpenResetConfirm() {
 // in place of the whole page via css/budget.css's own @media print block.
 // A row checked off as paid (stregRenderRow's own checkbox, purely visual,
 // never saved — see its own comment) prints with the same strike-through
-// Betaling it shows on screen.
+// Drikke/Mad/I alt it shows on screen.
 function stregOpenPrintSheet(draft) {
   const sheet = document.getElementById('budget-print-sheet');
   sheet.textContent = '';
@@ -3803,12 +3969,13 @@ function stregOpenPrintSheet(draft) {
   sheet.appendChild(title);
 
   const perUnit = stregComputePricePerUnit(draft);
+  const mad = stregMadByRow(draft);
   const table = document.createElement('table');
   table.className = 'budget-print-table';
 
   const thead = document.createElement('thead');
   const headRow = document.createElement('tr');
-  ['Navn', ...stregState.categories.map((c) => c.label), 'Betaling'].forEach((label) => {
+  ['Navn', ...stregState.categories.map((c) => c.label), 'Drikke', 'Mad', 'I alt'].forEach((label) => {
     const th = document.createElement('th');
     th.textContent = label;
     headRow.appendChild(th);
@@ -3832,10 +3999,14 @@ function stregOpenPrintSheet(draft) {
         td.textContent = n ? String(n) : '';
         tr.appendChild(td);
       });
-      const tdBetaling = document.createElement('td');
-      tdBetaling.textContent = formatKr(stregRowBetaling(row, perUnit));
-      if (row.paid) tdBetaling.className = 'budget-print-paid';
-      tr.appendChild(tdBetaling);
+      const drikke = stregRowBetaling(row, perUnit);
+      const food = mad ? (mad.byRow.get(row) || 0) : 0;
+      [formatKr(drikke), mad ? formatKr(food) : '-', formatKr(drikke + food)].forEach((text) => {
+        const td = document.createElement('td');
+        td.textContent = text;
+        if (row.paid) td.className = 'budget-print-paid';
+        tr.appendChild(td);
+      });
       tbody.appendChild(tr);
     });
   table.appendChild(tbody);
@@ -3862,9 +4033,8 @@ async function stregOpenConnectModal() {
   const { modal, form, error, actions, close } = siteOpenModalWithClose('Forbind til formular');
   modal.classList.add('streg-connect-modal');
 
-  // The connect button itself only ever says "Forbind"/"Forbundet" now (see
-  // buildStregSheetCard above) — the connected form's own (possibly long)
-  // title shows here instead, right under the modal's title.
+  // The connected form's title, right under the modal's title (the top
+  // row's card shows it too, cut off when long).
   const currentConnection = stregState.connection;
   if (currentConnection) {
     form.appendChild(el('p', 'streg-connect-current',
@@ -4052,8 +4222,13 @@ function renderStregPricesCard(container) {
   container.appendChild(buildStregPricesCard());
 }
 
-// Replaces Afventende udlæg while in streg mode — this is where the whole
-// category list is managed (add/rename/reorder/remove + price). Live-save,
+// Priser shares the top row with the year toolbar and starts collapsed on
+// every page load (kept in memory, so a rebuild doesn't fold it again).
+// Collapsed it shows only its title and I alt, as tall as the toolbar.
+let stregPricesOpen = false;
+
+// Sits beside the year toolbar in streg mode, where Afventende udlæg is in
+// Budget mode. This is where the whole category list is managed (add/rename/reorder/remove + price). Live-save,
 // same posture as Fællesspisning's own grid: label/price commit on blur,
 // reordering commits on drop, no separate Gem/Gemt status here at all — a
 // commit resends the *whole* ordered list in one atomic streg_save_categories
@@ -4070,16 +4245,22 @@ function renderStregPricesCard(container) {
 // Navn is actually filled in and blurred — an abandoned "+" click leaves
 // nothing behind, same posture as the grid's own abandoned-row handling.
 // Deliberately no .budget-scroll-wrap here (unlike Afventende udlæg): the
-// category list is small and bounded (a handful of drink types, never the
-// dozens Afventende udlæg's pending-request list can reach), so it isn't
-// worth capping/scrolling — it just sizes to its own content (streg mode
-// doesn't run budgetSyncPendingColumnHeight() at all — see that function's
-// own comment).
+// category list is small and bounded (a handful of drink types), so it
+// just sizes to its own content. The heading collapses everything but I alt
+// (stregPricesOpen).
 function buildStregPricesCard() {
-  const card = el('section', 'card budget-col-pending streg-prices-card');
-  const head = el('div', 'card-head');
-  head.appendChild(el('h2', null, 'Priser'));
-  card.appendChild(head);
+  const card = el('section', 'card streg-prices-card');
+  const body = el('div', 'site-collapse-body streg-prices-body');
+  const { heading } = siteCollapseHeading('h2', 'Priser', {
+    open: stregPricesOpen,
+    body,
+    onToggle: (open) => {
+      stregPricesOpen = open;
+      card.classList.toggle('streg-prices-collapsed', !open);
+    },
+  });
+  card.classList.toggle('streg-prices-collapsed', !stregPricesOpen);
+  card.appendChild(heading);
 
   // Local to this card — nothing outside needs these directly; a grid
   // save/reset reaches this card only via stregPriceRefreshComputed below.
@@ -4088,9 +4269,11 @@ function buildStregPricesCard() {
 
   if (stregState.error) {
     stregPriceRefreshComputed = null;
+    card.classList.remove('streg-prices-collapsed');
     card.appendChild(el('p', 'budget-msg error', stregState.error));
     return card;
   }
+  card.appendChild(body);
 
   // price is a derived snapshot (see stregComputeIndkobByKey), not editable
   // — it's recomputed fresh on every full admin reload, same as every other
@@ -4101,17 +4284,17 @@ function buildStregPricesCard() {
   }));
 
   const errorEl = el('div', 'streg-error');
-  card.appendChild(errorEl);
+  body.appendChild(errorEl);
 
   const header = el('div', 'streg-price-row streg-price-header');
   header.appendChild(el('span', 'streg-price-label-input'));
   header.appendChild(el('span', 'streg-price-col-buy', 'Indkøb'));
   header.appendChild(el('span', 'streg-price-per-unit', 'Pr. streg'));
   header.appendChild(el('span', 'streg-price-header-spacer')); // matches each row's own trailing remove-button column
-  card.appendChild(header);
+  body.appendChild(header);
 
   const list = el('div', 'streg-price-list');
-  card.appendChild(list);
+  body.appendChild(list);
 
   let dragItem = null;
 
@@ -4275,7 +4458,7 @@ function buildStregPricesCard() {
     const lastLabel = list.lastElementChild && list.lastElementChild.querySelector('.streg-price-label-input');
     if (lastLabel) lastLabel.focus();
   });
-  if (!budgetReadOnly()) card.appendChild(addBtn);
+  if (!budgetReadOnly()) body.appendChild(addBtn);
 
   const totalRow = el('div', 'streg-price-total');
   totalRow.appendChild(el('span', null, 'I alt'));

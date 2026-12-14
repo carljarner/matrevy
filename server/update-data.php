@@ -308,6 +308,7 @@ $FAELLES_ACTIONS = [
   'faelles_delete_day'      => 'boss',   // remove one — the only way to correct a mistaken add
   'faelles_hide_day'        => 'boss',   // hide a real calendar-sourced day column from this sheet only — the event itself is untouched
   'faelles_set_close_time'  => 'admin',  // the time a day column closes on its own date (non-admins can't change a closed day)
+  'faelles_set_egenbetaling' => 'admin', // the total split over every meal; shown per person on Budget's Stregregnskab, never on this page
 ];
 if (isset($FAELLES_ACTIONS[$action])) {
   if ($LEVEL_RANK[$level] < $LEVEL_RANK[$FAELLES_ACTIONS[$action]]) {
@@ -3934,6 +3935,14 @@ function faelles_touches_closed_day($doc, $old, $new) {
 }
 
 // The second, non-bold line under the notice; same rules as faelles_notice.
+// Admin-set total (kr) that the people eating pay between them, split
+// evenly over every ticked meal in the sheet. Budget's Stregregnskab works
+// out each person's share client-side; 0 = not set.
+function faelles_egenbetaling($doc) {
+  $v = $doc['egenbetaling'] ?? 0;
+  return (is_int($v) || is_float($v)) && $v > 0 ? round((float) $v, 2) : 0;
+}
+
 function faelles_sub_notice($doc) {
   return (isset($doc['subNotice']) && is_string($doc['subNotice'])) ? $doc['subNotice'] : '(I bliver automatisk tilføjet madarket gennem tilmeldingsformularen)';
 }
@@ -4205,7 +4214,7 @@ function faelles_maybe_sync($doc) {
 function faelles_read($body) {
   $doc = faelles_load();
   $doc = faelles_maybe_sync($doc);
-  respond(200, ['ok' => true, 'rows' => faelles_rows_for_json($doc['rows']), 'connection' => $doc['connection'], 'extraDays' => faelles_extra_days($doc), 'hiddenDays' => faelles_hidden_days($doc), 'attendanceMode' => faelles_attendance_mode($doc), 'notice' => faelles_notice($doc), 'subNotice' => faelles_sub_notice($doc), 'closeTime' => faelles_close_time($doc), 'columnWidths' => faelles_column_widths($doc), 'updatedAt' => $doc['updatedAt']]);
+  respond(200, ['ok' => true, 'rows' => faelles_rows_for_json($doc['rows']), 'connection' => $doc['connection'], 'extraDays' => faelles_extra_days($doc), 'hiddenDays' => faelles_hidden_days($doc), 'attendanceMode' => faelles_attendance_mode($doc), 'notice' => faelles_notice($doc), 'subNotice' => faelles_sub_notice($doc), 'closeTime' => faelles_close_time($doc), 'columnWidths' => faelles_column_widths($doc), 'egenbetaling' => faelles_egenbetaling($doc), 'updatedAt' => $doc['updatedAt']]);
 }
 
 // Satyr: the same document as faelles_read, but every row stripped to what
@@ -4379,6 +4388,20 @@ function faelles_set_close_time($body) {
   respond(200, ['ok' => true, 'closeTime' => faelles_close_time($doc), 'notice' => faelles_notice($doc), 'updatedAt' => $doc['updatedAt']]);
 }
 
+// Admin: {amount} in kr (0 clears it), stored rounded to øre.
+function faelles_set_egenbetaling($body) {
+  $amount = $body['amount'] ?? null;
+  if (!(is_int($amount) || is_float($amount)) || !is_finite((float) $amount) || $amount < 0 || $amount > 10000000) {
+    respond(400, ['error' => 'invalid_shape']);
+  }
+  $doc = faelles_mutate(function ($doc) use ($amount) {
+    $doc['egenbetaling'] = round((float) $amount, 2);
+    $doc['updatedAt'] = date('c');
+    return $doc;
+  });
+  respond(200, ['ok' => true, 'egenbetaling' => faelles_egenbetaling($doc), 'updatedAt' => $doc['updatedAt']]);
+}
+
 // Boss: {columnWidths:{navn?, madforbehold?}} — full replace, like
 // band_save_column_widths; shared by everyone viewing the sheet.
 function faelles_save_column_widths($body) {
@@ -4469,6 +4492,7 @@ function handle_faelles($action, $body, $level) {
     case 'faelles_delete_day':      return faelles_delete_day($body);
     case 'faelles_hide_day':        return faelles_hide_day($body);
     case 'faelles_set_close_time':  return faelles_set_close_time($body);
+    case 'faelles_set_egenbetaling': return faelles_set_egenbetaling($body);
   }
   respond(400, ['error' => 'unknown_action']);
 }
