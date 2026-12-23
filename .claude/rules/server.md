@@ -38,6 +38,17 @@ This keeps closed years and the current production's `submitted/`/`sketches/`/`s
 
 Despite its name, `github_api()` is a local-disk stand-in for the GitHub Contents API, kept so every caller works unchanged: same return shape (base64 `content` + `sha`), `sha` = sha1 of the file bytes, reads/writes under a `.write.lock` flock, atomic temp-file + rename, a stale `sha` → `409`. After a write it touches `.embed-requested` (any path under `data/`) and `.regen-pdfs-requested` (when the write's message contains `[regen-pdfs]`). Error codes keep their git-era names (`github_read_failed`, `github_write_failed`). `update_file()` has no create-if-missing branch.
 
+## Private stores (`json_store_*`)
+
+Every private JSON document (Budget, Formularer, Fællesspisning, Bandet, Kostume, Rekvisitten, Ninjas, Lokaler's file list, Teknikken/Lydfiler/Albums/Videoer, Koordinator's notes, Programkladde) is read and saved through the helpers in "Private JSON documents" near the top of `update-data.php`; each store's `*_mutate()` is a thin wrapper around `json_store_mutate()`. **Never write into a live document** (`fopen 'c+'`, `ftruncate`), and don't add a store with its own lock/write code.
+
+- **Save**: temp file beside the target (`.<name>.tmp`) → every byte checked → `fsync` → `rename`. A full disk or a container stopped mid-save leaves the old version, and readers need no lock.
+- **Lock**: its own file, `.<name>.lock`, because the document is a new file after every save. Held until the handle from `json_store_lock()` is closed, so **keep the return value** (dropping it releases the lock at once).
+- **A file that is there but can't be read (an empty one too) is an error**, `500 storage_damaged`, for reads and saves alike, and the path goes to the `web` log. Never fall back to defaults: the next save would erase what may still be recoverable. Only lists across many documents skip a damaged one (`json_store_load_lenient()`). `site.js` shows the message as a toast; restoring: README.md → "A damaged data file".
+- **Errors are exceptions** (`StoreError`, the message is the error code): an uncaught one becomes a 500 with that code. Catch it only to undo a step (an uploaded file, a moved receipt) and rethrow, or where a background sync must not take the page down (`streg_maybe_sync`, `faelles_maybe_sync`, `fravaer_maybe_import`).
+- **Two documents in one action**: save the copy first and remove the original last, with a repeat that finds the copy (`budget_approve`). A stop in between then leaves something twice, never nowhere.
+- Outside these helpers, with their own temp file + rename: Koordinator's logins and passwords, Bandet's settings, lead sheets, and `github_api()`.
+
 ## `update-data.php` dispatch order
 
 `action:'login'` maps a password to a level (`password_level()`, `hash_equals`; `$LEVEL_RANK` satyr 1 → admin 4). The passwords come from `site_password($level)`: admin only from `ADMIN_PASSWORD`; satyr/revyst/boss from Koordinator's `KOORD_DATA_DIR/passwords.json` (`koord_passwords_save`, see `koordinator.md`), falling back to the constant when the file is missing, unreadable or has no value (satyr `''` = off). It reads the file itself (cached per request) and never `respond()`s, because `teknik_download_secret()` (keyed on the effective revyst/boss/admin passwords, so a change voids signed links) runs before the POST check.

@@ -486,6 +486,11 @@ function siteTooManyGuessesText(res) {
   return `Der er prøvet for mange forkerte adgangskoder fra dit netværk. Prøv igen om ${minutes} ${minutes === 1 ? 'minut' : 'minutter'}.`;
 }
 
+// The server's answer when one of the private data files is there but can't
+// be read (update-data.php, json_store_decode). It refuses to save over it,
+// so trying again never helps, which is what the pages' own text says.
+const SITE_STORAGE_DAMAGED_TEXT = 'En af sidens datafiler kan ikke læses. Den bliver ikke overskrevet. Sig det til Carl.';
+
 // ── Login modal ──────────────────────────────────────────────
 // `message` (optional) is shown as the error line when the modal opens,
 // e.g. after siteRecheckLogin() found the stored password no longer works.
@@ -741,7 +746,8 @@ let siteServerOffsetMs = 0; // server clock − client clock
 // skipped (they don't change any file). It also explains a 429: too many
 // wrong passwords from this network make the server refuse everyone on it
 // for a while, also those logged in, and the pages' own helpers would only
-// say "serverfejl". The login modal shows it itself.
+// say "serverfejl". The login modal shows it itself. A damaged data file
+// gets its own message for the same reason.
 const siteNativeFetch = window.fetch.bind(window);
 window.fetch = function (input, init) {
   const promise = siteNativeFetch(input, init);
@@ -749,7 +755,13 @@ window.fetch = function (input, init) {
     const url = typeof input === 'string' ? input : (input && input.url) || '';
     if (url === SITE_API_ENDPOINT && !/"action":"login"/.test((init && init.body) || '')) {
       promise.then((res) => {
-        if (res.status === 429 && typeof siteShowToast === 'function') siteShowToast(siteTooManyGuessesText(res));
+        if (typeof siteShowToast !== 'function') return;
+        if (res.status === 429) siteShowToast(siteTooManyGuessesText(res));
+        if (res.status === 500) {
+          res.clone().json().then((data) => {
+            if (data && data.error === 'storage_damaged') siteShowToast(SITE_STORAGE_DAMAGED_TEXT);
+          }, () => {});
+        }
       }, () => {});
     }
     if (init && init.method === 'POST' && url === SITE_API_ENDPOINT && !siteIsReadOnlyApiBody(init.body)) {

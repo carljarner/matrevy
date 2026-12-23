@@ -34,6 +34,7 @@ function lsMapError(status, detail) {
   if (detail === 'read_only') return 'Kun bosser kan redigere ældre revyer og andre instanser.';
   if (status === 401 || status === 403) return 'Forkert eller utilstrækkelig adgangskode. Log ind igen.';
   if (status === 404) return 'Sangen findes ikke (længere) i Oversigt.';
+  if (detail === 'storage_damaged') return 'Leadsheetet kan ikke læses. Det bliver ikke overskrevet. Sig det til Carl.';
   if (status === 413 || detail === 'too_large') return 'Leadsheetet er for stort til at blive gemt.';
   return 'Der opstod en serverfejl. Prøv igen senere.';
 }

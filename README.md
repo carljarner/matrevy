@@ -169,12 +169,21 @@ restic restore <snapshot-id> --target /tmp/restore --include /srv/matrevy/data/b
 chown -R 33:33 /srv/matrevy/data
 ```
 
+### A damaged data file
+
+If a page says "En af sidens datafiler kan ikke læses", one of the private JSON files is empty or cut off. The site won't show it as empty or save over it, so nothing gets worse while you fix it. The `web` log in Coolify names the file (`json_store: cannot read /data/...`; `/data` is `/srv/matrevy/data` on the server).
+
+1. Look at the file first: `ls -la` and `tail -c 300`. If only the end is missing, it may be quicker to repair by hand.
+2. Otherwise restore that one file as above, with `--include` set to its path, and copy it back. Keep the damaged one under another name until you've checked the page. Changes since the last nightly backup are lost.
+3. `chown 33:33` the file and reload the page. Nothing needs restarting.
+
 ### When something breaks
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
 | `502 Bad Gateway` or `no available server` | The app crashed on start or isn't healthy | Logs in Coolify. `web` must answer `/health.php`. |
 | No HTTPS certificate | DNS doesn't point at the server, or Traefik gave up | `dig +short matematikrevy.dk` should print `188.245.30.36`; then Redeploy |
+| "En af sidens datafiler kan ikke læses" | A private JSON file is empty or cut off | See "A damaged data file" above |
 | Saves fail with "Failed to fetch" | PHP fatal or the container is down | `web` logs in Coolify |
 | `{"error":"missing_config", ...}` | An environment variable isn't set | Add it in Coolify and Redeploy |
 | `Permission denied` under `/data` | Wrong owner on the host folder | `chown -R 33:33 /srv/matrevy/data` (Apache and the worker run as user 33) |

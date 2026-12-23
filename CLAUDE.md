@@ -135,7 +135,7 @@ Native date/time/select UI is unstylable, so every page except Øveplan uses cus
   1. **Full array replace** via `siteSaveResource` (`archive`, `bosses`, `config`, `gantt`, `revyugen`): last save wins.
   2. **Read-apply-retry** via `siteSaveListResource` (Kalender, Posts, Wiki): `resource_read` → apply one change to the live list → save with `baseSha`, a 409 re-reads (3 tries).
   3. **Three-way merge on save**: Manus (`manusMergeActs`), Program, Masterplan/Lokalebooking/Fravær (`koordSaveMerged`), Redskaber's Program page (per line, `progMerge3`).
-  4. **Live per-row/per-cell actions** on private stores (Fællesspisning, Bandet, Kostume, Rekvisitten, Ninjas, Stregregnskab, Koordinator notes, Teknikken/Lydfiler): blur-commit, chained per row on `row._inFlight`, flock'd `*_mutate()` server-side. Each has its own `*Api` helper (`budgetApi`, `formsApi`, `faellesApi`, `bandApi`, `postsApi`, `manusApi`, `progApi`, …).
+  4. **Live per-row/per-cell actions** on private stores (Fællesspisning, Bandet, Kostume, Rekvisitten, Ninjas, Stregregnskab, Koordinator notes, Teknikken/Lydfiler): blur-commit, chained per row on `row._inFlight`, `*_mutate()` server-side (all through `json_store_mutate()`: lock file, temp file + rename; a file that can't be read is `500 storage_damaged`, never treated as empty; `server.md` → Private stores). Each has its own `*Api` helper (`budgetApi`, `formsApi`, `faellesApi`, `bandApi`, `postsApi`, `manusApi`, `progApi`, …).
 - **Per-revy tools** (Bandet, Kostume, Rekvisitten, Ninjas): a revy picker; revyster write only the current production (Bandet: its active folder), boss any year (`403 read_only`).
 
 ## Data schemas (`data/README.md` has them all)

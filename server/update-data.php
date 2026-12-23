@@ -52,6 +52,14 @@ register_shutdown_function(function () {
   }
 });
 
+// A private document that can't be read or saved (StoreError, see "Private
+// JSON documents") ends the request with its error code, unless the caller
+// caught it. Anything else goes on to be the fatal error it always was.
+set_exception_handler(function ($e) {
+  if (!($e instanceof StoreError) || headers_sent()) throw $e;
+  respond(500, ['error' => $e->getMessage()]);
+});
+
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
   http_response_code(204);
   exit;
@@ -61,6 +69,121 @@ function respond($code, $data) {
   http_response_code($code);
   echo json_encode($data);
   exit;
+}
+
+// ── Private JSON documents ───────────────────────────────────
+// How every private store (Budget, Formularer, Fællesspisning, Bandet, ...)
+// reads and saves its JSON files. The rules:
+//   - The real file is never written into. The new version goes to a temp
+//     file beside it and takes its place in one step (rename), and only when
+//     every byte is on the disk. A full disk or a stopped container leaves
+//     the old version, and a reader never sees half a file.
+//   - A file that is there but can't be read is an error, for reading and
+//     saving alike. Taking it for an empty one would show an empty page and
+//     let the next save erase what may still be recoverable. That goes for
+//     an empty file too: nothing here ever writes one.
+//   - Saves take turns on a lock file beside the document (.<name>.lock),
+//     not on the document itself, which is a new file after every save.
+
+// The message is the error code the browser gets.
+class StoreError extends Exception {}
+
+function json_store_decode($path, $raw) {
+  $doc = is_string($raw) ? json_decode($raw, true) : null;
+  if (is_array($doc)) return $doc;
+  error_log('json_store: cannot read ' . $path);
+  throw new StoreError('storage_damaged');
+}
+
+// The document, or null if there is no file.
+function json_store_read($path) {
+  if (!is_file($path)) return null;
+  $raw = @file_get_contents($path);
+  if ($raw === false) {
+    clearstatcache(true, $path);
+    if (!is_file($path)) return null; // deleted in between
+  }
+  return json_store_decode($path, $raw);
+}
+
+// No lock: the file is always a whole version.
+function json_store_load($path, $default) {
+  return json_store_read($path) ?? $default;
+}
+
+// For lists and lookups across many documents, where one that can't be read
+// must not close the whole page: it counts as missing.
+function json_store_load_lenient($path, $default) {
+  try {
+    return json_store_load($path, $default);
+  } catch (StoreError $e) {
+    return $default;
+  }
+}
+
+// Waits for its turn. The lock lasts until the returned handle is closed
+// (or the request ends).
+function json_store_lock($path, $error) {
+  $lockPath = dirname($path) . '/.' . basename($path) . '.lock';
+  for ($attempt = 0; $attempt < 5; $attempt++) {
+    $lock = @fopen($lockPath, 'c');
+    if ($lock === false) break;
+    if (!flock($lock, LOCK_EX)) { fclose($lock); break; }
+    // The folder can be deleted while we wait (a budget, a form), and a
+    // lock on a deleted file keeps nobody out.
+    clearstatcache(true, $lockPath);
+    if (@fileinode($lockPath) === fstat($lock)['ino']) return $lock;
+    fclose($lock);
+  }
+  error_log('json_store: cannot lock ' . $path);
+  throw new StoreError($error);
+}
+
+// Swaps in a new version. Only call it while holding the lock: the temp
+// file's fixed name relies on it (and means that an interrupted save leaves
+// at most one behind, which the next save overwrites).
+function json_store_put($path, $bytes, $mode) {
+  $tmp = dirname($path) . '/.' . basename($path) . '.tmp';
+  $fh = @fopen($tmp, 'w');
+  $ok = $fh !== false
+    && @chmod($tmp, $mode)
+    && @fwrite($fh, $bytes) === strlen($bytes)
+    && @fflush($fh)
+    && @fsync($fh);
+  if ($fh !== false) $ok = fclose($fh) && $ok;
+  if ($ok && @rename($tmp, $path)) return true;
+  @unlink($tmp);
+  error_log('json_store: cannot save ' . $path);
+  return false;
+}
+
+function json_store_encode($doc) {
+  return json_encode($doc, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+}
+
+// Locked read-change-save of one document. $mutate gets the document (or
+// $default, which may be a closure) and returns the one to save, which is
+// also the return value. If it respond()s or throws, nothing is written.
+// $stamp sets `updatedAt`. $error is the store's own code for "can't save".
+function json_store_mutate($path, $default, $mutate, $error, $stamp = false, $mode = 0644) {
+  $lock = json_store_lock($path, $error);
+  try {
+    $doc = json_store_read($path) ?? ($default instanceof Closure ? $default() : $default);
+    $doc = $mutate($doc);
+    $json = false;
+    if (is_array($doc)) {
+      if ($stamp) $doc['updatedAt'] = date('c');
+      $json = json_store_encode($doc);
+    }
+    if ($json === false) {
+      error_log('json_store: nothing valid to save in ' . $path);
+      throw new StoreError($error);
+    }
+    if (!json_store_put($path, $json . "\n", $mode)) throw new StoreError($error);
+    return $doc;
+  } finally {
+    fclose($lock);
+  }
 }
 
 // Teknikken's signed download links (teknik_download_url) are the one GET
@@ -1106,7 +1229,7 @@ function handle_delete($body) {
 // the budget feature stores expense requests, the paid
 // ledger and receipt photos as plain files outside every web-served folder —
 // names, phone numbers and receipts must NOT be public. No sha/409
-// dance: concurrency is handled with flock around each read-modify-write.
+// dance: each read-modify-write holds the file's lock (json_store_mutate).
 
 // Categories are now per-year data (categories.json, see budget_load_categories
 // below) rather than a fixed list — this only supplies the exact original 14
@@ -1149,18 +1272,15 @@ function budget_default_categories() {
   ];
 }
 
-// Reads a year's categories.json, lazily seeding it (via the same flock'd
+// Reads a year's categories.json, lazily seeding it (via the same locked
 // budget_mutate used everywhere else, so a concurrent first-read can't
 // double-seed or clobber a file that appears in between) if it's missing or
-// structurally invalid. Every handler that needs a year's categories calls
+// lacks one of the lists. Every handler that needs a year's categories calls
 // THIS — never inline json_decode elsewhere — so the seed behavior is
 // conservative and defined in exactly one place.
 function budget_load_categories($budgetId) {
-  $path = budget_year_dir($budgetId) . '/categories.json';
-  if (is_file($path)) {
-    $json = json_decode((string) file_get_contents($path), true);
-    if (is_array($json) && isset($json['expense']) && isset($json['income'])) return $json;
-  }
+  $json = budget_load($budgetId, 'categories.json', null);
+  if (is_array($json) && isset($json['expense']) && isset($json['income'])) return $json;
   return budget_mutate($budgetId, 'categories.json', null, function ($json) {
     if (is_array($json) && isset($json['expense']) && isset($json['income'])) return $json;
     return budget_default_categories();
@@ -1311,14 +1431,11 @@ function budget_year_dir($budgetId) {
   return budget_dir() . '/' . $budgetId;
 }
 
-// Read-only load of one of the JSON files; returns $default if missing/empty.
+// Read-only load of one of the JSON files; returns $default if missing.
 // $budgetId is null for the one file that lives at BUDGET_DATA_DIR root
 // (years.json, see budget_load_years) and a string for every per-budget file.
 function budget_load($budgetId, $name, $default) {
-  $path = ($budgetId === null ? budget_dir() : budget_year_dir($budgetId)) . '/' . $name;
-  if (!is_file($path)) return $default;
-  $json = json_decode((string) file_get_contents($path), true);
-  return is_array($json) ? $json : $default;
+  return json_store_load(($budgetId === null ? budget_dir() : budget_year_dir($budgetId)) . '/' . $name, $default);
 }
 
 // Locked read-modify-write of one JSON file. $mutate receives the decoded
@@ -1327,21 +1444,7 @@ function budget_load($budgetId, $name, $default) {
 function budget_mutate($budgetId, $name, $default, $mutate) {
   $dir = $budgetId === null ? budget_dir() : budget_year_dir($budgetId);
   budget_ensure_dir($dir);
-  $path = $dir . '/' . $name;
-  $fh = @fopen($path, 'c+');
-  if ($fh === false) respond(500, ['error' => 'budget_storage_unavailable']);
-  if (!flock($fh, LOCK_EX)) { fclose($fh); respond(500, ['error' => 'budget_lock_failed']); }
-  $raw = stream_get_contents($fh);
-  $json = ($raw === '' || $raw === false) ? $default : json_decode($raw, true);
-  if (!is_array($json)) $json = $default;
-  $json = $mutate($json);
-  rewind($fh);
-  ftruncate($fh, 0);
-  fwrite($fh, json_encode($json, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n");
-  fflush($fh);
-  flock($fh, LOCK_UN);
-  fclose($fh);
-  return $json;
+  return json_store_mutate($dir . '/' . $name, $default, $mutate, 'budget_storage_unavailable');
 }
 
 function budget_receipts_dir($budgetId) {
@@ -1566,11 +1669,16 @@ function budget_submit($body) {
     'receiptFile' => 'pending/' . $id . '.' . $ext,
     'createdAt'   => date('c'),
   ];
-  budget_mutate($budgetId, 'requests.json', ['requests' => []], function ($json) use ($request) {
-    if (!isset($json['requests']) || !is_array($json['requests'])) $json['requests'] = [];
-    $json['requests'][] = $request;
-    return $json;
-  });
+  try {
+    budget_mutate($budgetId, 'requests.json', ['requests' => []], function ($json) use ($request) {
+      if (!isset($json['requests']) || !is_array($json['requests'])) $json['requests'] = [];
+      $json['requests'][] = $request;
+      return $json;
+    });
+  } catch (StoreError $e) {
+    @unlink($receiptsDir . '/' . $request['receiptFile']); // nothing points at it
+    throw $e;
+  }
   respond(200, ['ok' => true, 'id' => $id]);
 }
 
@@ -1655,20 +1763,11 @@ function budget_receipt($body) {
 // ledger. $body['budgetId'] (optional) picks which budget's pending
 // requests to approve into; defaults to the active budget. Re-validates
 // the request's category against this budget's current list (see
-// budget_submit) and, if it's no longer valid, puts the request back and
-// refuses to approve.
-// Puts a pulled-out pending request back into requests.json unmutated —
-// shared by every rejection branch below (invalid category, an incomplete
-// stregBreakdown, an incomplete subBreakdown) so a refused approval never
-// loses the request, just leaves it exactly as it was.
-function budget_requeue_pending_request($budgetId, $found) {
-  budget_mutate($budgetId, 'requests.json', ['requests' => []], function ($json) use ($found) {
-    if (!isset($json['requests']) || !is_array($json['requests'])) $json['requests'] = [];
-    $json['requests'][] = $found;
-    return $json;
-  });
-}
-
+// budget_submit) and refuses to approve if it's no longer valid.
+//
+// All of it happens under the request list's lock, and the request leaves
+// the list last: a refusal or a failed save keeps it exactly as it was, so
+// an approval can never lose it.
 function budget_approve($body) {
   $budgetId = budget_resolve_budget_id($body);
   $id       = $body['id'] ?? '';
@@ -1684,28 +1783,39 @@ function budget_approve($body) {
     respond(400, ['error' => 'invalid_shape']);
   }
 
-  // Pull the request out of requests.json.
-  $found = null;
-  budget_mutate($budgetId, 'requests.json', ['requests' => []], function ($json) use ($id, &$found) {
-    $keep = [];
-    foreach (($json['requests'] ?? []) as $r) {
-      if (($r['id'] ?? null) === $id) { $found = $r; continue; }
-      $keep[] = $r;
-    }
-    $json['requests'] = $keep;
-    return $json;
-  });
-  if ($found === null) respond(404, ['error' => 'not_found']);
+  $expense = null;
+  budget_mutate($budgetId, 'requests.json', ['requests' => []],
+    function ($json) use ($budgetId, $id, $paidBy, $transfer, $settled, $date, &$expense) {
+      $found = null;
+      $keep = [];
+      foreach (($json['requests'] ?? []) as $r) {
+        if (($r['id'] ?? null) === $id) { $found = $r; continue; }
+        $keep[] = $r;
+      }
+      if ($found === null) respond(404, ['error' => 'not_found']);
+      $expense = budget_expense_from_request($budgetId, $found, $paidBy, $transfer, $settled, $date);
+      $json['requests'] = $keep;
+      return $json;
+    });
+  respond(200, ['ok' => true, 'expense' => $expense]);
+}
+
+// budget_approve's first half: saves the request as a paid expense and
+// returns that. The expense keeps the request's id, so if removing the
+// request failed last time, approving it again finds the saved expense
+// instead of paying it twice.
+function budget_expense_from_request($budgetId, $found, $paidBy, $transfer, $settled, $date) {
+  foreach (budget_load($budgetId, 'expenses.json', ['expenses' => []])['expenses'] ?? [] as $e) {
+    if (($e['id'] ?? null) === $found['id']) return $e;
+  }
 
   $category = $found['category'];
   $categories = budget_load_categories($budgetId);
   $validExpenseKeys = array_column($categories['expense'] ?? [], 'key');
   if (!in_array($category, $validExpenseKeys, true)) {
     // Category no longer exists (deleted after the request was submitted,
-    // or was never valid — see budget_submit) — put the pulled request back
-    // rather than silently losing it, and refuse to approve it. The admin
-    // must reassign a real category via budget_request_update first.
-    budget_requeue_pending_request($budgetId, $found);
+    // or was never valid — see budget_submit). The admin must reassign a
+    // real one via budget_request_update first.
     respond(409, ['error' => 'invalid_category']);
   }
   $categoryDef = budget_expense_category_def($categories, $category);
@@ -1727,9 +1837,6 @@ function budget_approve($body) {
     if ($result['errorCode'] !== null) {
       $code = $result['errorCode'] === 'breakdown_required' ? 'streg_breakdown_required'
         : ($result['errorCode'] === 'breakdown_mismatch' ? 'streg_breakdown_mismatch' : $result['errorCode']);
-      // Same "put it back, refuse to approve" rollback as the invalid_category
-      // check above.
-      budget_requeue_pending_request($budgetId, $found);
       respond(409, ['error' => $code]);
     }
     $stregBreakdown = $result['breakdown'];
@@ -1739,7 +1846,6 @@ function budget_approve($body) {
     if ($result['errorCode'] !== null) {
       $code = $result['errorCode'] === 'breakdown_required' ? 'sub_breakdown_required'
         : ($result['errorCode'] === 'breakdown_mismatch' ? 'sub_breakdown_mismatch' : $result['errorCode']);
-      budget_requeue_pending_request($budgetId, $found);
       respond(409, ['error' => $code]);
     }
     $subBreakdown = $result['breakdown'];
@@ -1761,7 +1867,7 @@ function budget_approve($body) {
   }
 
   $expense = [
-    'id'          => $id,
+    'id'          => $found['id'],
     'category'    => $category,
     'n'           => $n,
     'bilag'       => $abbrev . '_' . $n,
@@ -1783,12 +1889,17 @@ function budget_approve($body) {
     // expenses.json to derive each subcategory's own Brugt/Rest.
     'subBreakdown' => $subBreakdown,
   ];
-  budget_mutate($budgetId, 'expenses.json', ['expenses' => []], function ($json) use ($expense) {
-    if (!isset($json['expenses']) || !is_array($json['expenses'])) $json['expenses'] = [];
-    $json['expenses'][] = $expense;
-    return $json;
-  });
-  respond(200, ['ok' => true, 'expense' => $expense]);
+  try {
+    budget_mutate($budgetId, 'expenses.json', ['expenses' => []], function ($json) use ($expense) {
+      if (!isset($json['expenses']) || !is_array($json['expenses'])) $json['expenses'] = [];
+      $json['expenses'][] = $expense;
+      return $json;
+    });
+  } catch (StoreError $e) {
+    if ($newRel !== '') @rename($receiptsDir . '/' . $newRel, $oldPath);
+    throw $e;
+  }
+  return $expense;
 }
 
 // Admin: reject/delete a pending request and its receipt. $body['budgetId']
@@ -1972,11 +2083,16 @@ function budget_expense_add($body) {
     'stregBreakdown' => $stregBreakdown,
     'subBreakdown' => $subBreakdown,
   ];
-  budget_mutate($budgetId, 'expenses.json', ['expenses' => []], function ($json) use ($expense) {
-    if (!isset($json['expenses']) || !is_array($json['expenses'])) $json['expenses'] = [];
-    $json['expenses'][] = $expense;
-    return $json;
-  });
+  try {
+    budget_mutate($budgetId, 'expenses.json', ['expenses' => []], function ($json) use ($expense) {
+      if (!isset($json['expenses']) || !is_array($json['expenses'])) $json['expenses'] = [];
+      $json['expenses'][] = $expense;
+      return $json;
+    });
+  } catch (StoreError $e) {
+    if ($receiptRel !== '') @unlink($receiptsDir . '/' . $receiptRel); // nothing points at it
+    throw $e;
+  }
   respond(200, ['ok' => true, 'expense' => $expense]);
 }
 
@@ -2093,70 +2209,78 @@ function budget_expense_update($body) {
   $newAbbrev = $categoryChanged ? budget_category_abbrev($categories, $newCategory) : null;
 
   $found = false;
-  budget_mutate($budgetId, 'expenses.json', ['expenses' => []],
-    function ($json) use ($id, $amount, $date, $paidBy, $transfer, $settled, $comment, $name, $phone, $deleted,
-                          $categoryChanged, $newCategory, $newAbbrev, $budgetId,
-                          $setStreg, $cleanStregBreakdown, $setSub, $cleanSubBreakdown, &$found) {
-      // Bind &$e to a real variable, not the ($json['expenses'] ?? []) expression
-      // — foreach-by-reference over a `??` result mutates a throwaway copy, so the
-      // edit would silently not persist (handler still returns ok:true).
-      $expenses = $json['expenses'] ?? [];
-      // Next bilag number in the new category, computed under the lock
-      // (max existing n + 1, like budget_next_n, so numbers are never reused).
-      $newN = 1;
-      if ($categoryChanged) {
-        foreach ($expenses as $other) {
-          if (($other['category'] ?? null) === $newCategory && isset($other['n']) && (int) $other['n'] >= $newN) {
-            $newN = (int) $other['n'] + 1;
-          }
-        }
-      }
-      foreach ($expenses as &$e) {
-        if (($e['id'] ?? null) === $id) {
-          if ($categoryChanged) {
-            $e['category'] = $newCategory;
-            $e['n']        = $newN;
-            $e['bilag']    = $newAbbrev . '_' . $newN;
-            // Rename the receipt to match the new bilag (best-effort, like
-            // budget_approve; never overwrites an existing file). The old
-            // number is left as a gap, the same as a deletion.
-            $oldRel = $e['receiptFile'] ?? '';
-            if ($oldRel !== '' && preg_match(budget_receipt_re(), $oldRel) && strpos($oldRel, 'pending/') !== 0) {
-              $receiptsDir = budget_receipts_dir($budgetId);
-              $ext = strtolower(pathinfo($oldRel, PATHINFO_EXTENSION));
-              $newRel = $newAbbrev . '_' . $newN . '.' . $ext;
-              if (preg_match(budget_receipt_re(), $newRel)
-                  && is_file($receiptsDir . '/' . $oldRel)
-                  && !file_exists($receiptsDir . '/' . $newRel)
-                  && @rename($receiptsDir . '/' . $oldRel, $receiptsDir . '/' . $newRel)) {
-                $e['receiptFile'] = $newRel;
-              }
+  $renamed = null; // [old, new] receipt path
+  try {
+    budget_mutate($budgetId, 'expenses.json', ['expenses' => []],
+      function ($json) use ($id, $amount, $date, $paidBy, $transfer, $settled, $comment, $name, $phone, $deleted,
+                            $categoryChanged, $newCategory, $newAbbrev, $budgetId,
+                            $setStreg, $cleanStregBreakdown, $setSub, $cleanSubBreakdown, &$found, &$renamed) {
+        // Bind &$e to a real variable, not the ($json['expenses'] ?? []) expression
+        // — foreach-by-reference over a `??` result mutates a throwaway copy, so the
+        // edit would silently not persist (handler still returns ok:true).
+        $expenses = $json['expenses'] ?? [];
+        // Next bilag number in the new category, computed under the lock
+        // (max existing n + 1, like budget_next_n, so numbers are never reused).
+        $newN = 1;
+        if ($categoryChanged) {
+          foreach ($expenses as $other) {
+            if (($other['category'] ?? null) === $newCategory && isset($other['n']) && (int) $other['n'] >= $newN) {
+              $newN = (int) $other['n'] + 1;
             }
           }
-          if ($setStreg) $e['stregBreakdown'] = $cleanStregBreakdown;
-          $e['amount']   = round((float) $amount, 2);
-          $e['date']     = $date;
-          $e['paidBy']   = trim($paidBy);
-          $e['transfer'] = round((float) $transfer, 2);
-          $e['settled']  = $settled;
-          $e['comment']  = trim($comment);
-          $e['name']     = trim($name);
-          $e['phone']    = trim($phone);
-          $e['deleted']  = $deleted;
-          if ($deleted) {
-            $e['deletedAt'] = date('c');
-          } else {
-            unset($e['deletedAt']);
-          }
-          if ($setSub) $e['subBreakdown'] = $cleanSubBreakdown;
-          $found = true;
-          break;
         }
-      }
-      unset($e);
-      $json['expenses'] = $expenses;
-      return $json;
-    });
+        foreach ($expenses as &$e) {
+          if (($e['id'] ?? null) === $id) {
+            if ($categoryChanged) {
+              $e['category'] = $newCategory;
+              $e['n']        = $newN;
+              $e['bilag']    = $newAbbrev . '_' . $newN;
+              // Rename the receipt to match the new bilag (best-effort, like
+              // budget_approve; never overwrites an existing file). The old
+              // number is left as a gap, the same as a deletion.
+              $oldRel = $e['receiptFile'] ?? '';
+              if ($oldRel !== '' && preg_match(budget_receipt_re(), $oldRel) && strpos($oldRel, 'pending/') !== 0) {
+                $receiptsDir = budget_receipts_dir($budgetId);
+                $ext = strtolower(pathinfo($oldRel, PATHINFO_EXTENSION));
+                $newRel = $newAbbrev . '_' . $newN . '.' . $ext;
+                if (preg_match(budget_receipt_re(), $newRel)
+                    && is_file($receiptsDir . '/' . $oldRel)
+                    && !file_exists($receiptsDir . '/' . $newRel)
+                    && @rename($receiptsDir . '/' . $oldRel, $receiptsDir . '/' . $newRel)) {
+                  $e['receiptFile'] = $newRel;
+                  $renamed = [$receiptsDir . '/' . $oldRel, $receiptsDir . '/' . $newRel];
+                }
+              }
+            }
+            if ($setStreg) $e['stregBreakdown'] = $cleanStregBreakdown;
+            $e['amount']   = round((float) $amount, 2);
+            $e['date']     = $date;
+            $e['paidBy']   = trim($paidBy);
+            $e['transfer'] = round((float) $transfer, 2);
+            $e['settled']  = $settled;
+            $e['comment']  = trim($comment);
+            $e['name']     = trim($name);
+            $e['phone']    = trim($phone);
+            $e['deleted']  = $deleted;
+            if ($deleted) {
+              $e['deletedAt'] = date('c');
+            } else {
+              unset($e['deletedAt']);
+            }
+            if ($setSub) $e['subBreakdown'] = $cleanSubBreakdown;
+            $found = true;
+            break;
+          }
+        }
+        unset($e);
+        $json['expenses'] = $expenses;
+        return $json;
+      });
+  } catch (StoreError $e) {
+    // The ledger still has the old name.
+    if ($renamed !== null) @rename($renamed[1], $renamed[0]);
+    throw $e;
+  }
   if (!$found) respond(404, ['error' => 'not_found']);
   respond(200, ['ok' => true]);
 }
@@ -2310,53 +2434,58 @@ function budget_request_split($body) {
   $foundId = false;
   $success = false;
   $created = null;
-  budget_mutate($budgetId, 'requests.json', ['requests' => []],
-    function ($json) use ($id, $category, $amount, $receiptsDir, &$foundId, &$success, &$created) {
-      $requests = $json['requests'] ?? [];
-      $originalIndex = null;
-      foreach ($requests as $i => $r) {
-        if (($r['id'] ?? null) === $id) { $originalIndex = $i; break; }
-      }
-      if ($originalIndex === null) return $json;
-      $foundId = true;
-      $original = $requests[$originalIndex];
-      // Must leave something behind on the original — otherwise this is
-      // just a disguised category change, which budget_request_update
-      // already covers.
-      if ($amount >= (float) ($original['amount'] ?? 0)) return $json;
-      $success = true;
+  try {
+    budget_mutate($budgetId, 'requests.json', ['requests' => []],
+      function ($json) use ($id, $category, $amount, $receiptsDir, &$foundId, &$success, &$created) {
+        $requests = $json['requests'] ?? [];
+        $originalIndex = null;
+        foreach ($requests as $i => $r) {
+          if (($r['id'] ?? null) === $id) { $originalIndex = $i; break; }
+        }
+        if ($originalIndex === null) return $json;
+        $foundId = true;
+        $original = $requests[$originalIndex];
+        // Must leave something behind on the original — otherwise this is
+        // just a disguised category change, which budget_request_update
+        // already covers.
+        if ($amount >= (float) ($original['amount'] ?? 0)) return $json;
+        $success = true;
 
-      $requests[$originalIndex]['amount'] = round((float) $original['amount'] - $amount, 2);
-      // A previously-saved stregBreakdown on the original can no longer sum
-      // correctly against its new, smaller amount — clear it rather than
-      // leave a stale value sitting there (budget_approve's own sum check
-      // would catch it either way, but this avoids a confusing UI state).
-      unset($requests[$originalIndex]['stregBreakdown']);
+        $requests[$originalIndex]['amount'] = round((float) $original['amount'] - $amount, 2);
+        // A previously-saved stregBreakdown on the original can no longer sum
+        // correctly against its new, smaller amount — clear it rather than
+        // leave a stale value sitting there (budget_approve's own sum check
+        // would catch it either way, but this avoids a confusing UI state).
+        unset($requests[$originalIndex]['stregBreakdown']);
 
-      $newId = dechex(time()) . bin2hex(random_bytes(4));
-      $newReceiptFile = '';
-      $oldPath = $receiptsDir . '/' . ($original['receiptFile'] ?? '');
-      if (preg_match(budget_receipt_re(), $original['receiptFile'] ?? '') && is_file($oldPath)) {
-        $ext = strtolower(pathinfo($original['receiptFile'], PATHINFO_EXTENSION));
-        $candidate = 'pending/' . $newId . '.' . $ext;
-        if (@copy($oldPath, $receiptsDir . '/' . $candidate)) $newReceiptFile = $candidate;
-      }
+        $newId = dechex(time()) . bin2hex(random_bytes(4));
+        $newReceiptFile = '';
+        $oldPath = $receiptsDir . '/' . ($original['receiptFile'] ?? '');
+        if (preg_match(budget_receipt_re(), $original['receiptFile'] ?? '') && is_file($oldPath)) {
+          $ext = strtolower(pathinfo($original['receiptFile'], PATHINFO_EXTENSION));
+          $candidate = 'pending/' . $newId . '.' . $ext;
+          if (@copy($oldPath, $receiptsDir . '/' . $candidate)) $newReceiptFile = $candidate;
+        }
 
-      $duplicate = [
-        'id'          => $newId,
-        'category'    => $category,
-        'amount'      => $amount,
-        'name'        => $original['name'] ?? '',
-        'phone'       => $original['phone'] ?? '',
-        'comment'     => $original['comment'] ?? '',
-        'receiptFile' => $newReceiptFile,
-        'createdAt'   => date('c'),
-      ];
-      $created = $duplicate;
-      $requests[] = $duplicate;
-      $json['requests'] = $requests;
-      return $json;
-    });
+        $duplicate = [
+          'id'          => $newId,
+          'category'    => $category,
+          'amount'      => $amount,
+          'name'        => $original['name'] ?? '',
+          'phone'       => $original['phone'] ?? '',
+          'comment'     => $original['comment'] ?? '',
+          'receiptFile' => $newReceiptFile,
+          'createdAt'   => date('c'),
+        ];
+        $created = $duplicate;
+        $requests[] = $duplicate;
+        $json['requests'] = $requests;
+        return $json;
+      });
+  } catch (StoreError $e) {
+    if (($created['receiptFile'] ?? '') !== '') @unlink($receiptsDir . '/' . $created['receiptFile']); // the copy
+    throw $e;
+  }
   if (!$foundId) respond(404, ['error' => 'not_found']);
   if (!$success) respond(400, ['error' => 'invalid_amount']);
   respond(200, ['ok' => true, 'request' => $created]);
@@ -3046,16 +3175,20 @@ function streg_sync_connection($budgetId, $connection) {
 }
 
 // Cheap pre-check (no lock) so an ordinary streg_read doesn't pay for a
-// flock'd write when there's nothing new to sync — mirrors
+// locked write when there's nothing new to sync — mirrors
 // faelles_maybe_sync exactly.
 function streg_maybe_sync($budgetId, $doc) {
   $connection = $doc['connection'] ?? null;
   if (!is_array($connection) || !forms_valid_id($connection['formId'] ?? '')) return $doc;
-  $responsesDoc = forms_load(forms_form_dir($connection['formId']) . '/responses.json', ['responses' => []]);
-  $respCount = count(is_array($responsesDoc['responses'] ?? null) ? $responsesDoc['responses'] : []);
-  $syncedCount = is_int($connection['syncedCount'] ?? null) ? $connection['syncedCount'] : -1;
-  if ($respCount === $syncedCount) return $doc;
-  return streg_sync_connection($budgetId, $connection);
+  try {
+    $responsesDoc = forms_load(forms_form_dir($connection['formId']) . '/responses.json', ['responses' => []]);
+    $respCount = count(is_array($responsesDoc['responses'] ?? null) ? $responsesDoc['responses'] : []);
+    $syncedCount = is_int($connection['syncedCount'] ?? null) ? $connection['syncedCount'] : -1;
+    if ($respCount === $syncedCount) return $doc;
+    return streg_sync_connection($budgetId, $connection);
+  } catch (StoreError $e) {
+    return $doc; // the form's answers can't be read, or the sheet not saved: show it as it is
+  }
 }
 
 // Connecting immediately runs streg_sync_connection() so existing responses
@@ -3127,31 +3260,16 @@ function forms_templates_path() {
   return forms_dir() . '/templates.json';
 }
 
-// Read-only load of one JSON file; returns $default if missing/empty.
+// Read-only load of one JSON file; returns $default if missing.
 function forms_load($path, $default) {
-  if (!is_file($path)) return $default;
-  $json = json_decode((string) file_get_contents($path), true);
-  return is_array($json) ? $json : $default;
+  return json_store_load($path, $default);
 }
 
 // Locked read-modify-write of one JSON file, structurally identical to
 // budget_mutate() minus the per-budget directory indirection.
 function forms_mutate($path, $default, $mutate) {
   forms_ensure_dir(dirname($path));
-  $fh = @fopen($path, 'c+');
-  if ($fh === false) respond(500, ['error' => 'forms_storage_unavailable']);
-  if (!flock($fh, LOCK_EX)) { fclose($fh); respond(500, ['error' => 'forms_lock_failed']); }
-  $raw = stream_get_contents($fh);
-  $json = ($raw === '' || $raw === false) ? $default : json_decode($raw, true);
-  if (!is_array($json)) $json = $default;
-  $json = $mutate($json);
-  rewind($fh);
-  ftruncate($fh, 0);
-  fwrite($fh, json_encode($json, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n");
-  fflush($fh);
-  flock($fh, LOCK_UN);
-  fclose($fh);
-  return $json;
+  return json_store_mutate($path, $default, $mutate, 'forms_storage_unavailable');
 }
 
 function forms_id() {
@@ -3464,7 +3582,7 @@ function forms_validate_answer($field, $raw) {
 function forms_list_open($body) {
   $out = [];
   foreach (forms_all_form_ids() as $id) {
-    $def = forms_load(forms_form_dir($id) . '/definition.json', null);
+    $def = json_store_load_lenient(forms_form_dir($id) . '/definition.json', null);
     if (!is_array($def) || ($def['status'] ?? null) !== 'open') continue;
     $out[] = [
       'id' => $id,
@@ -3546,7 +3664,11 @@ function forms_submit($body) {
     return $json;
   });
   // Koordinator's Fravær sheet imports new answers of its connected form.
-  fravaer_maybe_import($formId);
+  // The answer is saved by now, so a failure here must not look like one
+  // (the next answer imports this one too).
+  try {
+    fravaer_maybe_import($formId);
+  } catch (StoreError $e) { /* logged by json_store_* */ }
   respond(200, ['ok' => true, 'id' => $id]);
 }
 
@@ -3556,9 +3678,9 @@ function forms_submit($body) {
 function forms_admin_list($body) {
   $out = [];
   foreach (forms_all_form_ids() as $id) {
-    $def = forms_load(forms_form_dir($id) . '/definition.json', null);
+    $def = json_store_load_lenient(forms_form_dir($id) . '/definition.json', null);
     if (!is_array($def)) continue;
-    $responses = forms_load(forms_form_dir($id) . '/responses.json', ['responses' => []]);
+    $responses = json_store_load_lenient(forms_form_dir($id) . '/responses.json', ['responses' => []]);
     $out[] = [
       'id' => $id,
       'title' => $def['title'] ?? '',
@@ -3685,47 +3807,39 @@ function forms_save($body) {
   $now = date('c');
   if ($id !== null) {
     if (!is_string($id) || !forms_valid_id($id)) respond(400, ['error' => 'invalid_shape']);
-    $existing = forms_load(forms_form_dir($id) . '/definition.json', null);
-    if (!is_array($existing)) respond(404, ['error' => 'not_found']);
-    $createdAt = $existing['createdAt'] ?? $now;
-    // Oversigt's own drag-and-drop reorder (forms_reorder) is the only
-    // writer of this field — carry it through unchanged on every ordinary
-    // edit save, or a Rediger click on the builder would silently wipe it.
-    $order = array_key_exists('order', $existing) ? $existing['order'] : null;
-    // Only forms_delete_column writes this, so carry it through the same
-    // way: a builder save must not bring an erased column back into view.
-    $hiddenColumns = is_array($existing['hiddenColumns'] ?? null) ? array_values($existing['hiddenColumns']) : [];
+    if (!is_array(forms_load(forms_form_dir($id) . '/definition.json', null))) respond(404, ['error' => 'not_found']);
   } else {
     $id = forms_id();
-    $createdAt = $now;
-    $order = null; // unordered — sorts after every manually-ordered form, in creation order
-    $hiddenColumns = [];
   }
-
-  $definition = [
-    'title' => trim($title),
-    'description' => $description,
-    'status' => $status,
-    'visibility' => $visibility,
-    'deadline' => $deadline,
-    'productionYear' => $productionYear,
-    'fromTemplateId' => $fromTemplateId,
-    'fields' => $fields,
-    'sections' => $sections,
-    'createdAt' => $createdAt,
-    'updatedAt' => $now,
-    'order' => $order,
-    'hiddenColumns' => $hiddenColumns,
-  ];
 
   $formDir = forms_form_dir($id);
-  forms_ensure_dir($formDir);
-  if (@file_put_contents($formDir . '/definition.json',
-      json_encode($definition, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n") === false) {
-    respond(500, ['error' => 'forms_storage_unavailable']);
-  }
+  // $live = the form as it is right now ([] for a new one). Everything the
+  // builder doesn't send is carried through from it, under the lock:
+  //   order          only Oversigt's drag-and-drop writes it (forms_reorder);
+  //                  null = sorts after every manually-ordered form
+  //   hiddenColumns  only forms_delete_column writes it; dropping it would
+  //                  bring an erased column back into view
+  $definition = forms_mutate($formDir . '/definition.json', [],
+    function ($live) use ($title, $description, $status, $visibility, $deadline, $productionYear, $fromTemplateId, $fields, $sections, $now) {
+      return [
+        'title' => trim($title),
+        'description' => $description,
+        'status' => $status,
+        'visibility' => $visibility,
+        'deadline' => $deadline,
+        'productionYear' => $productionYear,
+        'fromTemplateId' => $fromTemplateId,
+        'fields' => $fields,
+        'sections' => $sections,
+        'createdAt' => $live['createdAt'] ?? $now,
+        'updatedAt' => $now,
+        'order' => $live['order'] ?? null,
+        'hiddenColumns' => is_array($live['hiddenColumns'] ?? null) ? array_values($live['hiddenColumns']) : [],
+      ];
+    });
+  // Under the lock too, so it can't replace an answer arriving meanwhile.
   if (!is_file($formDir . '/responses.json')) {
-    @file_put_contents($formDir . '/responses.json', json_encode(['responses' => []], JSON_PRETTY_PRINT) . "\n");
+    forms_mutate($formDir . '/responses.json', ['responses' => []], function ($json) { return $json; });
   }
 
   respond(200, ['ok' => true, 'id' => $id, 'definition' => array_merge(['id' => $id], $definition)]);
@@ -4093,15 +4207,8 @@ function faelles_hidden_days($doc) {
   return (isset($doc['hiddenDays']) && is_array($doc['hiddenDays'])) ? $doc['hiddenDays'] : [];
 }
 
-// Read-only load, no lock — matches forms_get's own plain-read convention;
-// a reader racing an in-flight write sees either the old or the new file,
-// never a torn one (the writer always replaces the full content of an
-// already-open fd under an exclusive lock, not in place).
 function faelles_load() {
-  $path = faelles_doc_path();
-  if (!is_file($path)) return faelles_default_doc();
-  $doc = json_decode((string) file_get_contents($path), true);
-  return is_array($doc) ? $doc : faelles_default_doc();
+  return json_store_load(faelles_doc_path(), faelles_default_doc());
 }
 
 // rowId is always a server-generated hex string (see faelles_id()).
@@ -4113,30 +4220,13 @@ function faelles_id() {
   return dechex(time()) . bin2hex(random_bytes(4));
 }
 
-// Flock'd read-modify-write against the single document — safe against
+// Locked read-modify-write against the single document — safe against
 // concurrent revyst edits to different rows, unlike a whole-document
 // replace (the pattern Ark/Sheets used, and specifically why this feature
 // isn't just a copy of it: many revyster toggle different rows at once).
 function faelles_mutate($mutate) {
-  $dir = faelles_dir();
-  faelles_ensure_dir($dir);
-  $path = faelles_doc_path();
-  $fh = @fopen($path, 'c+');
-  if (!$fh || !flock($fh, LOCK_EX)) {
-    if ($fh) fclose($fh);
-    respond(500, ['error' => 'faellesspisning_storage_unavailable']);
-  }
-  $raw = stream_get_contents($fh);
-  $doc = ($raw === '' || $raw === false) ? faelles_default_doc() : json_decode($raw, true);
-  if (!is_array($doc)) $doc = faelles_default_doc();
-  $doc = $mutate($doc);
-  rewind($fh);
-  ftruncate($fh, 0);
-  fwrite($fh, json_encode($doc, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n");
-  fflush($fh);
-  flock($fh, LOCK_UN);
-  fclose($fh);
-  return $doc;
+  faelles_ensure_dir(faelles_dir());
+  return json_store_mutate(faelles_doc_path(), faelles_default_doc(), $mutate, 'faellesspisning_storage_unavailable');
 }
 
 // Fixed shape — just Navn (required) and Madforbehold (optional), no more
@@ -4320,18 +4410,22 @@ function faelles_sync_connection($connection) {
 }
 
 // Cheap pre-check (no lock) so an ordinary page view doesn't pay for a
-// flock'd write when there's nothing new to sync — only calls
+// locked write when there's nothing new to sync — only calls
 // faelles_sync_connection() (which re-reads under the lock and does the
 // real per-response reconciliation) when the connected form's response
 // count has moved since the last sync.
 function faelles_maybe_sync($doc) {
   $connection = $doc['connection'] ?? null;
   if (!is_array($connection) || !forms_valid_id($connection['formId'] ?? '')) return $doc;
-  $responsesDoc = forms_load(forms_form_dir($connection['formId']) . '/responses.json', ['responses' => []]);
-  $respCount = count(is_array($responsesDoc['responses'] ?? null) ? $responsesDoc['responses'] : []);
-  $syncedCount = is_int($connection['syncedCount'] ?? null) ? $connection['syncedCount'] : -1;
-  if ($respCount === $syncedCount) return $doc;
-  return faelles_sync_connection($connection);
+  try {
+    $responsesDoc = forms_load(forms_form_dir($connection['formId']) . '/responses.json', ['responses' => []]);
+    $respCount = count(is_array($responsesDoc['responses'] ?? null) ? $responsesDoc['responses'] : []);
+    $syncedCount = is_int($connection['syncedCount'] ?? null) ? $connection['syncedCount'] : -1;
+    if ($respCount === $syncedCount) return $doc;
+    return faelles_sync_connection($connection);
+  } catch (StoreError $e) {
+    return $doc; // the form's answers can't be read, or the sheet not saved: show it as it is
+  }
 }
 
 // Revyst: also lazily syncs a connected form's responses (see
@@ -4912,35 +5006,15 @@ function band_default_doc($folder) {
   return ['rows' => $rows, 'instruments' => $instruments ?? band_seed_instruments($folder), 'updatedAt' => null];
 }
 
-// Plain unlocked read, same posture as faelles_load().
 function band_load($folder) {
-  $path = band_doc_path($folder);
-  if (!is_file($path)) return band_default_doc($folder);
-  $doc = json_decode((string) file_get_contents($path), true);
-  return is_array($doc) ? $doc : band_default_doc($folder);
+  return json_store_read(band_doc_path($folder)) ?? band_default_doc($folder);
 }
 
-// Flock'd read-modify-write — copy of faelles_mutate(), per revy document.
+// Locked read-modify-write of one revy's document.
 function band_mutate($folder, $mutate) {
   band_ensure_dir(band_dir() . '/' . $folder);
-  $path = band_doc_path($folder);
-  $fh = @fopen($path, 'c+');
-  if (!$fh || !flock($fh, LOCK_EX)) {
-    if ($fh) fclose($fh);
-    respond(500, ['error' => 'band_storage_unavailable']);
-  }
-  $raw = stream_get_contents($fh);
-  $doc = ($raw === '' || $raw === false) ? band_default_doc($folder) : json_decode($raw, true);
-  if (!is_array($doc)) $doc = band_default_doc($folder);
-  $doc = $mutate($doc);
-  $doc['updatedAt'] = date('c');
-  rewind($fh);
-  ftruncate($fh, 0);
-  fwrite($fh, json_encode($doc, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n");
-  fflush($fh);
-  flock($fh, LOCK_UN);
-  fclose($fh);
-  return $doc;
+  $default = function () use ($folder) { return band_default_doc($folder); };
+  return json_store_mutate(band_doc_path($folder), $default, $mutate, 'band_storage_unavailable', true);
 }
 
 function band_read($body) {
@@ -5283,22 +5357,27 @@ function band_upload_file($body) {
 
   $meta = ['id' => $fileId, 'name' => $name, 'ext' => $ext, 'size' => strlen($raw), 'uploadedAt' => date('c')];
   $savedRow = null;
-  band_mutate($folder, function ($doc) use ($rowId, $meta, $path, &$savedRow) {
-    foreach ($doc['rows'] as &$row) {
-      if ($row['id'] === $rowId && $row['type'] === 'song') {
-        if (!isset($row['files']) || !is_array($row['files'])) $row['files'] = [];
-        $row['files'][] = $meta;
-        $savedRow = $row;
-        break;
+  try {
+    band_mutate($folder, function ($doc) use ($rowId, $meta, $path, &$savedRow) {
+      foreach ($doc['rows'] as &$row) {
+        if ($row['id'] === $rowId && $row['type'] === 'song') {
+          if (!isset($row['files']) || !is_array($row['files'])) $row['files'] = [];
+          $row['files'][] = $meta;
+          $savedRow = $row;
+          break;
+        }
       }
-    }
-    unset($row);
-    if ($savedRow === null) {
-      @unlink($path);
-      respond(404, ['error' => 'not_found']);
-    }
-    return $doc;
-  });
+      unset($row);
+      if ($savedRow === null) {
+        @unlink($path);
+        respond(404, ['error' => 'not_found']);
+      }
+      return $doc;
+    });
+  } catch (StoreError $e) {
+    @unlink($path); // nothing points at it
+    throw $e;
+  }
   respond(200, ['ok' => true, 'row' => $savedRow, 'file' => $meta]);
 }
 
@@ -5389,7 +5468,8 @@ function band_file($body) {
 
 // Arkiv tab: every titled song row across every revy's document plus the
 // _arkiv store, as {folder, rowId, title, files}. The client merges equal
-// titles into one card. Plain unlocked reads, like band_load().
+// titles into one card. A revy whose document can't be read is left out
+// (its own tabs show the error).
 function band_archive_read($body) {
   $songs = [];
   foreach (glob(band_dir() . '/*/band.json') ?: [] as $path) {
@@ -5419,31 +5499,17 @@ function band_instances_path() {
 }
 
 function band_instances_load() {
-  $path = band_instances_path();
-  if (!is_file($path)) return [];
-  $doc = json_decode((string) file_get_contents($path), true);
-  return (is_array($doc) && is_array($doc['instances'] ?? null)) ? $doc['instances'] : [];
+  $doc = json_store_load(band_instances_path(), []);
+  return is_array($doc['instances'] ?? null) ? $doc['instances'] : [];
 }
 
-// Flock'd read-modify-write of the registry (same pattern as band_mutate).
+// Locked read-modify-write of the registry's list.
 function band_instances_mutate($mutate) {
   band_ensure_dir(band_dir());
-  $fh = @fopen(band_instances_path(), 'c+');
-  if (!$fh || !flock($fh, LOCK_EX)) {
-    if ($fh) fclose($fh);
-    respond(500, ['error' => 'band_storage_unavailable']);
-  }
-  $raw = stream_get_contents($fh);
-  $doc = ($raw === '' || $raw === false) ? null : json_decode($raw, true);
-  $list = (is_array($doc) && is_array($doc['instances'] ?? null)) ? $doc['instances'] : [];
-  $list = $mutate($list);
-  rewind($fh);
-  ftruncate($fh, 0);
-  fwrite($fh, json_encode(['instances' => array_values($list)], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n");
-  fflush($fh);
-  flock($fh, LOCK_UN);
-  fclose($fh);
-  return array_values($list);
+  return json_store_mutate(band_instances_path(), [], function ($doc) use ($mutate) {
+    $list = $mutate(is_array($doc['instances'] ?? null) ? $doc['instances'] : []);
+    return ['instances' => array_values($list)];
+  }, 'band_storage_unavailable')['instances'];
 }
 
 // Port of koordinator.js's slugifyFolderName(), plus band_valid_folder()'s
@@ -5588,12 +5654,9 @@ function band_leadsheet_song($body) {
 
 function band_leadsheet_read($body) {
   [$folder, $rowId, $row] = band_leadsheet_song($body);
-  $path = band_leadsheet_path($folder, $rowId);
-  $sheet = null;
-  if (is_file($path)) {
-    $sheet = json_decode((string) file_get_contents($path), true);
-    if (!is_array($sheet)) $sheet = null;
-  }
+  // null = never saved; the page then starts a new sheet, so one that can't
+  // be read has to be an error, or the first save would replace it.
+  $sheet = json_store_load(band_leadsheet_path($folder, $rowId), null);
   $rank = $GLOBALS['LEVEL_RANK'];
   respond(200, [
     'ok' => true,
@@ -5774,33 +5837,13 @@ function kostume_default_doc($folder) {
 }
 
 function kostume_load($folder) {
-  $path = kostume_doc_path($folder);
-  if (!is_file($path)) return kostume_default_doc($folder);
-  $doc = json_decode((string) file_get_contents($path), true);
-  return is_array($doc) ? $doc : kostume_default_doc($folder);
+  return json_store_read(kostume_doc_path($folder)) ?? kostume_default_doc($folder);
 }
 
-// Flock'd read-modify-write — copy of band_mutate().
 function kostume_mutate($folder, $mutate) {
   kostume_ensure_dir(kostume_dir() . '/' . $folder);
-  $path = kostume_doc_path($folder);
-  $fh = @fopen($path, 'c+');
-  if (!$fh || !flock($fh, LOCK_EX)) {
-    if ($fh) fclose($fh);
-    respond(500, ['error' => 'kostume_storage_unavailable']);
-  }
-  $raw = stream_get_contents($fh);
-  $doc = ($raw === '' || $raw === false) ? kostume_default_doc($folder) : json_decode($raw, true);
-  if (!is_array($doc)) $doc = kostume_default_doc($folder);
-  $doc = $mutate($doc);
-  $doc['updatedAt'] = date('c');
-  rewind($fh);
-  ftruncate($fh, 0);
-  fwrite($fh, json_encode($doc, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n");
-  fflush($fh);
-  flock($fh, LOCK_UN);
-  fclose($fh);
-  return $doc;
+  $default = function () use ($folder) { return kostume_default_doc($folder); };
+  return json_store_mutate(kostume_doc_path($folder), $default, $mutate, 'kostume_storage_unavailable', true);
 }
 
 function kostume_valid_id($id) {
@@ -6263,38 +6306,21 @@ function rekvisit_label_keys($sheet, $sheetDoc) {
 }
 
 function rekvisit_load($folder) {
-  $path = rekvisit_doc_path($folder);
-  if (!is_file($path)) return ['sheets' => [], 'updatedAt' => null];
-  $doc = json_decode((string) file_get_contents($path), true);
-  return is_array($doc) ? $doc : ['sheets' => [], 'updatedAt' => null];
+  return json_store_load(rekvisit_doc_path($folder), ['sheets' => [], 'updatedAt' => null]);
 }
 
-// Flock'd read-modify-write of one sheet — copy of kostume_mutate().
+// Locked read-modify-write of one sheet.
 // $mutate gets the back-filled sheet and returns it.
 function rekvisit_mutate($folder, $sheet, $mutate) {
   $dir = rekvisit_dir() . '/' . $folder;
   if (!is_dir($dir) && !@mkdir($dir, 0775, true) && !is_dir($dir)) {
     respond(500, ['error' => 'rekvisit_storage_unavailable']);
   }
-  $path = rekvisit_doc_path($folder);
-  $fh = @fopen($path, 'c+');
-  if (!$fh || !flock($fh, LOCK_EX)) {
-    if ($fh) fclose($fh);
-    respond(500, ['error' => 'rekvisit_storage_unavailable']);
-  }
-  $raw = stream_get_contents($fh);
-  $doc = ($raw === '' || $raw === false) ? null : json_decode($raw, true);
-  if (!is_array($doc)) $doc = ['sheets' => []];
-  if (!is_array($doc['sheets'] ?? null)) $doc['sheets'] = [];
-  $doc['sheets'][$sheet] = $mutate(rekvisit_sheet($doc, $folder, $sheet));
-  $doc['updatedAt'] = date('c');
-  rewind($fh);
-  ftruncate($fh, 0);
-  fwrite($fh, json_encode($doc, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n");
-  fflush($fh);
-  flock($fh, LOCK_UN);
-  fclose($fh);
-  return $doc['sheets'][$sheet];
+  return json_store_mutate(rekvisit_doc_path($folder), ['sheets' => []], function ($doc) use ($folder, $sheet, $mutate) {
+    if (!is_array($doc['sheets'] ?? null)) $doc['sheets'] = [];
+    $doc['sheets'][$sheet] = $mutate(rekvisit_sheet($doc, $folder, $sheet));
+    return $doc;
+  }, 'rekvisit_storage_unavailable', true)['sheets'][$sheet];
 }
 
 // Below boss the Bosser tab and the boss* fields on hvem's rows are left out.
@@ -6703,33 +6729,17 @@ function ninjas_normalize_doc($doc) {
 }
 
 function ninjas_load($folder) {
-  $path = ninjas_doc_path($folder);
-  if (!is_file($path)) return ninjas_default_doc();
-  return ninjas_normalize_doc(json_decode((string) file_get_contents($path), true));
+  return ninjas_normalize_doc(json_store_load(ninjas_doc_path($folder), null));
 }
 
-// Flock'd read-modify-write — copy of kostume_mutate().
 function ninjas_mutate($folder, $mutate) {
   $dir = ninjas_dir() . '/' . $folder;
   if (!is_dir($dir) && !@mkdir($dir, 0775, true) && !is_dir($dir)) {
     respond(500, ['error' => 'ninjas_storage_unavailable']);
   }
-  $fh = @fopen(ninjas_doc_path($folder), 'c+');
-  if (!$fh || !flock($fh, LOCK_EX)) {
-    if ($fh) fclose($fh);
-    respond(500, ['error' => 'ninjas_storage_unavailable']);
-  }
-  $raw = stream_get_contents($fh);
-  $doc = ($raw === '' || $raw === false) ? ninjas_default_doc() : ninjas_normalize_doc(json_decode($raw, true));
-  $doc = $mutate($doc);
-  $doc['updatedAt'] = date('c');
-  rewind($fh);
-  ftruncate($fh, 0);
-  fwrite($fh, json_encode($doc, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n");
-  fflush($fh);
-  flock($fh, LOCK_UN);
-  fclose($fh);
-  return $doc;
+  return json_store_mutate(ninjas_doc_path($folder), null, function ($doc) use ($mutate) {
+    return $mutate(ninjas_normalize_doc($doc));
+  }, 'ninjas_storage_unavailable', true);
 }
 
 function ninjas_respond_doc($folder, $doc) {
@@ -6988,32 +6998,15 @@ function lokaler_file_path($fileId) {
 }
 
 function lokaler_load() {
-  $path = lokaler_dir() . '/files.json';
-  if (!is_file($path)) return ['files' => []];
-  $doc = json_decode((string) file_get_contents($path), true);
-  return (is_array($doc) && is_array($doc['files'] ?? null)) ? $doc : ['files' => []];
+  $doc = json_store_load(lokaler_dir() . '/files.json', []);
+  return is_array($doc['files'] ?? null) ? $doc : ['files' => []];
 }
 
-// Flock'd read-modify-write — copy of band_mutate().
 function lokaler_mutate($mutate) {
   lokaler_ensure_dir(lokaler_dir());
-  $fh = @fopen(lokaler_dir() . '/files.json', 'c+');
-  if (!$fh || !flock($fh, LOCK_EX)) {
-    if ($fh) fclose($fh);
-    respond(500, ['error' => 'lokaler_storage_unavailable']);
-  }
-  $raw = stream_get_contents($fh);
-  $doc = ($raw === '' || $raw === false) ? null : json_decode($raw, true);
-  if (!is_array($doc) || !is_array($doc['files'] ?? null)) $doc = ['files' => []];
-  $doc = $mutate($doc);
-  $doc['updatedAt'] = date('c');
-  rewind($fh);
-  ftruncate($fh, 0);
-  fwrite($fh, json_encode($doc, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n");
-  fflush($fh);
-  flock($fh, LOCK_UN);
-  fclose($fh);
-  return $doc;
+  return json_store_mutate(lokaler_dir() . '/files.json', [], function ($doc) use ($mutate) {
+    return $mutate(is_array($doc['files'] ?? null) ? $doc : ['files' => []]);
+  }, 'lokaler_storage_unavailable', true);
 }
 
 function lokaler_files_read($body) {
@@ -7040,10 +7033,15 @@ function lokaler_upload_file($body) {
     respond(500, ['error' => 'lokaler_storage_unavailable']);
   }
   $meta = ['id' => $fileId, 'name' => $name, 'size' => strlen($raw), 'uploadedAt' => date('c')];
-  $doc = lokaler_mutate(function ($doc) use ($meta) {
-    $doc['files'][] = $meta;
-    return $doc;
-  });
+  try {
+    $doc = lokaler_mutate(function ($doc) use ($meta) {
+      $doc['files'][] = $meta;
+      return $doc;
+    });
+  } catch (StoreError $e) {
+    @unlink($path); // nothing points at it
+    throw $e;
+  }
   respond(200, ['ok' => true, 'file' => $meta, 'files' => $doc['files']]);
 }
 
@@ -7189,8 +7187,7 @@ function koord_logins_default() {
 }
 
 function koord_logins_read() {
-  $path = koord_dir() . '/logins.json';
-  $doc = is_file($path) ? json_decode((string) file_get_contents($path), true) : null;
+  $doc = json_store_load(koord_dir() . '/logins.json', null);
   $accounts = (is_array($doc) && is_array($doc['accounts'] ?? null) && array_is_list($doc['accounts']))
     ? $doc['accounts']
     : koord_logins_default();
@@ -7351,7 +7348,7 @@ function koord_passwords_save($body) {
 // archive?: {folder, name, at}, updatedAt}], updatedAt}. A note with
 // `archive` belongs to a closed revy (koord_notes_archive, run by Afslut
 // revyen) and shows in that year's collapsed section; it stays editable. Array order is the display order within each column. Every
-// write touches one note under a flock, so two admins editing different
+// write touches one note under the file's lock, so two admins editing different
 // notes never overwrite each other (same note: last save wins).
 
 function koord_note_columns() {
@@ -7370,35 +7367,23 @@ function koord_notes_path() {
   return koord_dir() . '/notes.json';
 }
 
+// $mutate gets the document by reference; [the document, its return value].
 function koord_notes_mutate($mutate) {
   $dir = koord_dir();
   if (!is_dir($dir) && !@mkdir($dir, 0770, true) && !is_dir($dir)) {
     respond(500, ['error' => 'koord_storage_unavailable']);
   }
-  $path = koord_notes_path();
-  $fh = @fopen($path, 'c+');
-  if (!$fh || !flock($fh, LOCK_EX)) {
-    if ($fh) fclose($fh);
-    respond(500, ['error' => 'koord_storage_unavailable']);
-  }
-  $raw = stream_get_contents($fh);
-  $doc = ($raw === '' || $raw === false) ? null : json_decode($raw, true);
-  if (!is_array($doc) || !is_array($doc['notes'] ?? null) || !array_is_list($doc['notes'])) $doc = ['notes' => []];
-  $result = $mutate($doc);
-  $doc['updatedAt'] = date('c');
-  rewind($fh);
-  ftruncate($fh, 0);
-  fwrite($fh, json_encode($doc, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n");
-  fflush($fh);
-  flock($fh, LOCK_UN);
-  fclose($fh);
-  @chmod($path, 0660);
+  $result = null;
+  $doc = json_store_mutate(koord_notes_path(), [], function ($doc) use ($mutate, &$result) {
+    if (!is_array($doc['notes'] ?? null) || !array_is_list($doc['notes'])) $doc = ['notes' => []];
+    $result = $mutate($doc);
+    return $doc;
+  }, 'koord_storage_unavailable', true, 0660);
   return [$doc, $result];
 }
 
 function koord_notes_read() {
-  $path = koord_notes_path();
-  $doc = is_file($path) ? json_decode((string) file_get_contents($path), true) : null;
+  $doc = json_store_load(koord_notes_path(), null);
   $notes = (is_array($doc) && is_array($doc['notes'] ?? null) && array_is_list($doc['notes'])) ? $doc['notes'] : [];
   respond(200, ['ok' => true, 'notes' => $notes]);
 }
@@ -7613,31 +7598,23 @@ function programkladde_max_chars() {
   return 50000;
 }
 
-// The two fields of a raw file; anything unreadable reads as empty (a
-// scratchpad never blocks the page).
-function programkladde_fields($raw) {
-  $doc = ($raw === '' || $raw === false || $raw === null) ? null : json_decode($raw, true);
+function programkladde_fields($doc) {
   $out = [];
-  foreach (['medvirkende', 'ordliste'] as $key) {
-    $out[$key] = (is_array($doc) && is_string($doc[$key] ?? null)) ? $doc[$key] : '';
-  }
+  foreach (['medvirkende', 'ordliste'] as $key) $out[$key] = is_string($doc[$key] ?? null) ? $doc[$key] : '';
   return $out;
 }
 
-function programkladde_read() {
+// [sha of the file (null = no file yet), its two fields]
+function programkladde_load() {
   $path = programkladde_path();
-  $raw = '';
-  if (is_file($path)) {
-    $fh = @fopen($path, 'r');
-    if (!$fh || !flock($fh, LOCK_SH)) {
-      if ($fh) fclose($fh);
-      respond(500, ['error' => 'programkladde_storage_unavailable']);
-    }
-    $raw = (string) stream_get_contents($fh);
-    flock($fh, LOCK_UN);
-    fclose($fh);
-  }
-  respond(200, ['ok' => true, 'sha' => $raw === '' ? null : sha1($raw)] + programkladde_fields($raw));
+  if (!is_file($path)) return [null, programkladde_fields([])];
+  $raw = @file_get_contents($path);
+  return [sha1((string) $raw), programkladde_fields(json_store_decode($path, $raw))];
+}
+
+function programkladde_read() {
+  [$sha, $fields] = programkladde_load();
+  respond(200, ['ok' => true, 'sha' => $sha] + $fields);
 }
 
 function programkladde_save($body) {
@@ -7661,33 +7638,12 @@ function programkladde_save($body) {
     respond(500, ['error' => 'programkladde_storage_unavailable']);
   }
   $path = programkladde_path();
-  $fh = @fopen($path, 'c+');
-  if (!$fh || !flock($fh, LOCK_EX)) {
-    if ($fh) fclose($fh);
-    respond(500, ['error' => 'programkladde_storage_unavailable']);
-  }
-  $raw = (string) stream_get_contents($fh);
-  $currentSha = $raw === '' ? null : sha1($raw);
-  if ($baseSha !== $currentSha) {
-    flock($fh, LOCK_UN);
-    fclose($fh);
-    respond(409, ['error' => 'stale']);
-  }
-  $json = json_encode($fields + ['updatedAt' => date('c')], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-  if ($json === false) {
-    flock($fh, LOCK_UN);
-    fclose($fh);
-    respond(400, ['error' => 'invalid_shape']);
-  }
+  $lock = json_store_lock($path, 'programkladde_storage_unavailable'); // held until the request ends
+  if ($baseSha !== programkladde_load()[0]) respond(409, ['error' => 'stale']);
+  $json = json_store_encode($fields + ['updatedAt' => date('c')]);
+  if ($json === false) respond(400, ['error' => 'invalid_shape']);
   $json .= "\n";
-  rewind($fh);
-  ftruncate($fh, 0);
-  $written = fwrite($fh, $json);
-  fflush($fh);
-  flock($fh, LOCK_UN);
-  fclose($fh);
-  if ($written !== strlen($json)) respond(500, ['error' => 'programkladde_storage_unavailable']);
-  @chmod($path, 0660);
+  if (!json_store_put($path, $json, 0660)) respond(500, ['error' => 'programkladde_storage_unavailable']);
   respond(200, ['ok' => true, 'sha' => sha1($json)]);
 }
 
@@ -7824,33 +7780,12 @@ function teknik_clean_name($name) {
 }
 
 function teknik_load() {
-  $path = teknik_doc_path();
-  if (!is_file($path)) return teknik_default_doc();
-  $doc = json_decode((string) file_get_contents($path), true);
-  return is_array($doc) ? $doc : teknik_default_doc();
+  return json_store_load(teknik_doc_path(), teknik_default_doc());
 }
 
-// Flock'd read-modify-write — copy of kostume_mutate().
 function teknik_mutate($mutate) {
   teknik_ensure_dir(teknik_dir());
-  $path = teknik_doc_path();
-  $fh = @fopen($path, 'c+');
-  if (!$fh || !flock($fh, LOCK_EX)) {
-    if ($fh) fclose($fh);
-    respond(500, ['error' => 'teknik_storage_unavailable']);
-  }
-  $raw = stream_get_contents($fh);
-  $doc = ($raw === '' || $raw === false) ? teknik_default_doc() : json_decode($raw, true);
-  if (!is_array($doc)) $doc = teknik_default_doc();
-  $doc = $mutate($doc);
-  $doc['updatedAt'] = date('c');
-  rewind($fh);
-  ftruncate($fh, 0);
-  fwrite($fh, json_encode($doc, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n");
-  fflush($fh);
-  flock($fh, LOCK_UN);
-  fclose($fh);
-  return $doc;
+  return json_store_mutate(teknik_doc_path(), teknik_default_doc(), $mutate, 'teknik_storage_unavailable', true);
 }
 
 function teknik_folder_exists($doc, $folderId) {
@@ -8290,13 +8225,17 @@ function albums_fill_missing_durations($doc) {
     if ($sec !== null) $found[$file['id']] = $sec;
   }
   if (!$found) return $doc;
-  return teknik_mutate(function ($live) use ($found) {
-    foreach ($live['files'] as &$file) {
-      if (isset($found[$file['id']]) && !(($file['durationSec'] ?? null) > 0)) $file['durationSec'] = $found[$file['id']];
-    }
-    unset($file);
-    return $live;
-  });
+  try {
+    return teknik_mutate(function ($live) use ($found) {
+      foreach ($live['files'] as &$file) {
+        if (isset($found[$file['id']]) && !(($file['durationSec'] ?? null) > 0)) $file['durationSec'] = $found[$file['id']];
+      }
+      unset($file);
+      return $live;
+    });
+  } catch (StoreError $e) {
+    return $doc; // the next visit tries again
+  }
 }
 
 function albums_read($body) {
@@ -8584,43 +8523,48 @@ function videoer_set_subtitles($body) {
   }
   $oldId = null;
   $saved = null;
-  $doc = teknik_mutate(function ($doc) use ($fileId, $newId, $newPath, $vtt, &$oldId, &$saved) {
-    $found = false;
-    foreach ($doc['files'] ?? [] as $f) {
-      if ($f['id'] === $fileId && !isset($f['subtitleFor'])) { $found = true; break; }
-    }
-    if (!$found) {
-      if ($newPath) @unlink($newPath);
-      respond(404, ['error' => 'not_found']);
-    }
-    $video = $doc['files'][videoer_video_index($doc, $fileId)];
-    $oldId = $video['subtitleFileId'] ?? null;
-    $doc['files'] = array_values(array_filter($doc['files'], function ($f) use ($fileId) {
-      return ($f['subtitleFor'] ?? null) !== $fileId;
-    }));
-    $i = videoer_video_index($doc, $fileId);
-    $doc['files'][$i]['subtitleFileId'] = $newId;
-    if ($newId !== null) {
-      // Named after the revy ("MatRevy 2025.vtt": what a boss downloads to
-      // correct them), else after the video.
-      $base = $video['ext'] !== '' ? preg_replace('/\.' . preg_quote($video['ext'], '/') . '$/i', '', $video['name']) : $video['name'];
-      foreach ($doc['folders'] ?? [] as $folder) {
-        if ($folder['id'] === $video['folderId'] && is_string($folder['name'] ?? null) && $folder['name'] !== '') $base = $folder['name'];
+  try {
+    $doc = teknik_mutate(function ($doc) use ($fileId, $newId, $newPath, $vtt, &$oldId, &$saved) {
+      $found = false;
+      foreach ($doc['files'] ?? [] as $f) {
+        if ($f['id'] === $fileId && !isset($f['subtitleFor'])) { $found = true; break; }
       }
-      $doc['files'][] = [
-        'id' => $newId,
-        'folderId' => $video['folderId'],
-        'name' => $base . '.vtt',
-        'ext' => 'vtt',
-        'size' => strlen($vtt),
-        'uploadedAt' => date('c'),
-        'uploadedBy' => '',
-        'subtitleFor' => $fileId,
-      ];
-    }
-    $saved = $doc['files'][$i];
-    return $doc;
-  });
+      if (!$found) {
+        if ($newPath) @unlink($newPath);
+        respond(404, ['error' => 'not_found']);
+      }
+      $video = $doc['files'][videoer_video_index($doc, $fileId)];
+      $oldId = $video['subtitleFileId'] ?? null;
+      $doc['files'] = array_values(array_filter($doc['files'], function ($f) use ($fileId) {
+        return ($f['subtitleFor'] ?? null) !== $fileId;
+      }));
+      $i = videoer_video_index($doc, $fileId);
+      $doc['files'][$i]['subtitleFileId'] = $newId;
+      if ($newId !== null) {
+        // Named after the revy ("MatRevy 2025.vtt": what a boss downloads to
+        // correct them), else after the video.
+        $base = $video['ext'] !== '' ? preg_replace('/\.' . preg_quote($video['ext'], '/') . '$/i', '', $video['name']) : $video['name'];
+        foreach ($doc['folders'] ?? [] as $folder) {
+          if ($folder['id'] === $video['folderId'] && is_string($folder['name'] ?? null) && $folder['name'] !== '') $base = $folder['name'];
+        }
+        $doc['files'][] = [
+          'id' => $newId,
+          'folderId' => $video['folderId'],
+          'name' => $base . '.vtt',
+          'ext' => 'vtt',
+          'size' => strlen($vtt),
+          'uploadedAt' => date('c'),
+          'uploadedBy' => '',
+          'subtitleFor' => $fileId,
+        ];
+      }
+      $saved = $doc['files'][$i];
+      return $doc;
+    });
+  } catch (StoreError $e) {
+    if ($newPath) @unlink($newPath); // nothing points at it
+    throw $e;
+  }
   if (is_string($oldId) && teknik_valid_id($oldId) && $oldId !== $newId) @unlink(teknik_file_path($oldId));
   [$urls, $expires] = albums_stream_url_map($doc, $saved['folderId'] ?? null);
   $subtitle = $newId !== null ? teknik_find_file($doc, $newId) : null;
@@ -8712,17 +8656,22 @@ function videoer_import($body) {
     'codecs' => $probe['codecs'],
   ] + videoer_new_video_fields();
   $replaced = null;
-  teknik_mutate(function ($doc) use (&$file, &$replaced, $dest, $path, $replaces) {
-    // The year may have been deleted meanwhile: put the file back.
-    if (!teknik_folder_exists($doc, $file['folderId'])) {
-      @rename($dest, $path);
-      respond(404, ['error' => 'not_found']);
-    }
-    // No `replaces`: videoer_swap_in just adds it as the year's last video.
-    [$doc, $replaced] = videoer_swap_in($doc, $file, $replaces);
-    $file = teknik_find_file($doc, $file['id']);
-    return $doc;
-  });
+  try {
+    teknik_mutate(function ($doc) use (&$file, &$replaced, $dest, $path, $replaces) {
+      // The year may have been deleted meanwhile: put the file back.
+      if (!teknik_folder_exists($doc, $file['folderId'])) {
+        @rename($dest, $path);
+        respond(404, ['error' => 'not_found']);
+      }
+      // No `replaces`: videoer_swap_in just adds it as the year's last video.
+      [$doc, $replaced] = videoer_swap_in($doc, $file, $replaces);
+      $file = teknik_find_file($doc, $file['id']);
+      return $doc;
+    });
+  } catch (StoreError $e) {
+    @rename($dest, $path); // back in incoming/, ready for another try
+    throw $e;
+  }
   if ($replaced !== null && teknik_valid_id($replaced)) @unlink(teknik_file_path($replaced));
   respond(200, ['ok' => true, 'file' => $file, 'replaced' => $replaced]);
 }
@@ -8937,23 +8886,28 @@ function teknik_upload_finish($body) {
   }
   $replaces = (teknik_store_key() === 'videoer' && is_string($meta['replaces'] ?? null)) ? $meta['replaces'] : null;
   $replaced = null;
-  teknik_mutate(function ($doc) use (&$file, &$replaced, $dest, $albums, $replaces) {
-    // The folder may have been deleted while the upload ran.
-    if (!teknik_folder_exists($doc, $file['folderId'])) {
-      @unlink($dest);
-      respond(404, ['error' => 'not_found']);
-    }
-    // Videoer: a replacement takes the old video's place, scenes and subtitles.
-    if ($replaces !== null) {
-      [$doc, $replaced] = videoer_swap_in($doc, $file, $replaces);
-      $file = teknik_find_file($doc, $file['id']);
+  try {
+    teknik_mutate(function ($doc) use (&$file, &$replaced, $dest, $albums, $replaces) {
+      // The folder may have been deleted while the upload ran.
+      if (!teknik_folder_exists($doc, $file['folderId'])) {
+        @unlink($dest);
+        respond(404, ['error' => 'not_found']);
+      }
+      // Videoer: a replacement takes the old video's place, scenes and subtitles.
+      if ($replaces !== null) {
+        [$doc, $replaced] = videoer_swap_in($doc, $file, $replaces);
+        $file = teknik_find_file($doc, $file['id']);
+        return $doc;
+      }
+      // Albums/Videoer: a new track or video goes last in its folder.
+      if ($albums) $file['order'] = teknik_next_order($doc, $file['folderId']);
+      $doc['files'][] = $file;
       return $doc;
-    }
-    // Albums/Videoer: a new track or video goes last in its folder.
-    if ($albums) $file['order'] = teknik_next_order($doc, $file['folderId']);
-    $doc['files'][] = $file;
-    return $doc;
-  });
+    });
+  } catch (StoreError $e) {
+    @unlink($dest); // nothing points at it, and it can be gigabytes
+    throw $e;
+  }
   if ($replaced !== null && teknik_valid_id($replaced)) @unlink(teknik_file_path($replaced));
   respond(200, ['ok' => true, 'file' => $file, 'replaced' => $replaced]);
 }
