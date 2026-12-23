@@ -2,8 +2,8 @@
 # Mirrors SITE/archive to the GitHub repo's archive/ folder, so old and
 # current productions stay browsable there (Arkiv's GitHub links, the Manus
 # Guide, Program QR codes). One-way: the server is the source of truth. The
-# current production shows only submitted/ until the manus is published
-# (see archive_sync).
+# current production shows only submitted/ until the manus is published, and
+# gets its combined PDFs once it's closed (see archive_sync).
 #
 # Its own container, not part of worker.sh: the deploy key can push to main
 # (= deploy the site), and the worker runs LaTeX on uploaded manuscripts.
@@ -71,24 +71,29 @@ archive_sync() {
   #   back from sketches/ and songs/ as their current server version) and
   #   none of the generated PDFs (top-level *.pdf, manuskripter/).
   # - redacted (manus on, roles off, config.rolesVisibleToRevyst): the full
-  #   folder, but sketches/, songs/ and manus.pdf come from the anonym/
-  #   copies scripts/generate-pdfs.js builds (names read "navn"), and
-  #   manuskripter/ and Rolleoversigt.pdf are left out.
-  # - full (both on): a plain mirror.
+  #   folder, but sketches/ and songs/ come from the anonym/ copies
+  #   scripts/generate-pdfs.js builds (names read "navn").
+  # - full (both on, or no active production): a plain mirror.
   # Both restricted views are rebuilt from scratch and every .tex in them
   # goes through redact_tex, so nothing an earlier sync pushed lingers.
   # anonym/ itself is never mirrored.
-  local view_mode hidden_folder
+  # Whatever the view, the combined PDFs (manuskripter/ and the top-level
+  # *.pdf) stay out until the revy is closed: every PDF build rewrites all of
+  # them, and git keeps each version forever (they were over 90% of what
+  # MatRevy 2026 added to the repo). The scenes' own PDFs are small, and the
+  # printed programme's QR code points at songs/, so those are mirrored.
+  # A config that can't be read stops the sync: guessing could publish a
+  # hidden manus.
+  local view_mode current
   view_mode=$(node -e '
-    try {
-      const c = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
-      const f = typeof c.currentProductionFolder === "string" ? c.currentProductionFolder : "";
-      if (!/^[A-Za-z0-9_-]+$/.test(f)) process.exit(0);
-      if (!c.pdfLinksVisibleToRevyst) process.stdout.write("hidden " + f);
-      else if (!c.rolesVisibleToRevyst) process.stdout.write("redacted " + f);
-    } catch (e) {}
-  ' "$SITE/data/config.json")
-  hidden_folder=${view_mode#* }
+    const c = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+    const f = c.currentProductionFolder || "";
+    if (f === "") process.exit(0);
+    if (!/^[A-Za-z0-9_-]+$/.test(f)) throw new Error("bad currentProductionFolder");
+    const view = !c.pdfLinksVisibleToRevyst ? "hidden" : !c.rolesVisibleToRevyst ? "redacted" : "full";
+    process.stdout.write(view + " " + f);
+  ' "$SITE/data/config.json") || return 1
+  current=${view_mode#* }
   view_mode=${view_mode%% *}
 
   local attempt message
@@ -97,15 +102,15 @@ archive_sync() {
     git -C "$repo" reset -q --hard origin/main || return 1
     # README.md is repo-managed (excluded files are never deleted); *.tmp-*
     # are update-data.php's in-flight atomic writes.
-    if [ -z "$view_mode" ]; then
+    if [ -z "$view_mode" ] || [ "$view_mode" = full ]; then
       rsync -a --delete --exclude '/README.md' --exclude '*.tmp-*' --exclude '.DS_Store' \
         --exclude '/*/anonym/' "$SITE/archive/" "$repo/archive/" || return 1
       message='Arkiv: synkroniseret fra matematikrevy.dk [skip ci]'
     else
       # Every other year as usual; an excluded folder is left alone by --delete.
       rsync -a --delete --exclude '/README.md' --exclude '*.tmp-*' --exclude '.DS_Store' \
-        --exclude '/*/anonym/' --exclude "/$hidden_folder/" "$SITE/archive/" "$repo/archive/" || return 1
-      local view="$repo/archive/$hidden_folder" src="$SITE/archive/$hidden_folder" dir
+        --exclude '/*/anonym/' --exclude "/$current/" "$SITE/archive/" "$repo/archive/" || return 1
+      local view="$repo/archive/$current" src="$SITE/archive/$current" dir
       rm -rf "$view"
       if [ -d "$src" ] && [ "$view_mode" = hidden ]; then
         rsync -a --exclude '*.tmp-*' --exclude '.DS_Store' \
@@ -127,12 +132,14 @@ archive_sync() {
           mkdir -p "$view/$dir" || return 1
           rsync -a --exclude '*.tmp-*' --exclude '.DS_Store' "$src/anonym/$dir/" "$view/$dir/" || return 1
         done
-        [ -f "$src/anonym/manus.pdf" ] && { cp "$src/anonym/manus.pdf" "$view/manus.pdf" || return 1; }
         message='Arkiv: synkroniseret fra matematikrevy.dk (roller skjult) [skip ci]'
       else
         message='Arkiv: synkroniseret fra matematikrevy.dk [skip ci]'
       fi
       [ -d "$view" ] && { redact_tex "$view" || return 1; }
+    fi
+    if [ -n "$current" ]; then
+      rm -rf "$repo/archive/$current/manuskripter" "$repo/archive/$current"/*.pdf || return 1
     fi
     git -C "$repo" add -A archive || return 1
     if git -C "$repo" diff --cached --quiet; then

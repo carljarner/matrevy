@@ -26,11 +26,13 @@ The summary is in CLAUDE.md; this is the detail for work under `server/`.
 
 `update-data.php` touches `.archive-sync-requested` on any write under `archive/`, and the worker touches it after every PDF build. Once the flag has been quiet for `ARCHIVE_SYNC_QUIET_SECONDS` (default 300), the mirror container `rsync --delete`s `/data/site/archive/` into a sparse clone at `/data/archive-git` and pushes one `[skip ci]` commit to `main` (deploy key = base64 in Coolify's `ARCHIVE_SYNC_DEPLOY_KEY`; empty = mirror off). Strictly one-way; `archive/README.md` is repo-managed. Any write to `data/config.json` backdates the flag so the sync runs within seconds.
 
-What gets mirrored for the **current production** depends on Manus's two toggles:
+**The current production's combined PDFs** (`manuskripter/`, top-level `*.pdf`) are never mirrored, whatever the view: each PDF build rewrites them all and git keeps every version (over 90% of what MatRevy 2026 added). Afslut revyen empties `currentProductionFolder`, and that config write mirrors the folder with everything in it. The scenes' own PDFs are always included, since the printed programme's QR code points at GitHub's `songs/`. A `config.json` that can't be read stops the sync, as guessing could publish a hidden manus.
 
-- `pdfLinksVisibleToRevyst` off → **hidden view**: only `submitted/` (plus `cover.jpg`/`other/`/`snapshot/`), with the selected scenes copied back into it from `sketches/`/`songs/` as their current server version, and no generated PDFs (top-level `*.pdf`, `manuskripter/`).
-- manus on, `rolesVisibleToRevyst` off → **redacted view**: the whole folder, but `sketches/`/`songs/`/`manus.pdf` come from the generator's `anonym/` copies, and `manuskripter/`/`Rolleoversigt.pdf` are left out.
-- Both restricted views run every `.tex` through `redact_tex` (`\role{X}[…]` → `\role{X}[navn]`). With both toggles on, a plain full mirror. `anonym/` itself is never mirrored.
+What else gets mirrored for the current production depends on Manus's two toggles:
+
+- `pdfLinksVisibleToRevyst` off → **hidden view**: only `submitted/` (plus `cover.jpg`/`other/`/`snapshot/`), with the selected scenes copied back into it from `sketches/`/`songs/` as their current server version.
+- manus on, `rolesVisibleToRevyst` off → **redacted view**: the whole folder, but `sketches/`/`songs/` come from the generator's `anonym/` copies.
+- Both restricted views run every `.tex` through `redact_tex` (`\role{X}[…]` → `\role{X}[navn]`). With both toggles on, a plain mirror. `anonym/` itself is never mirrored.
 
 This keeps closed years and the current production's `submitted/`/`sketches/`/`songs/` browsable on GitHub, so Arkiv's GitHub pill, the Manus Guide link and Program QR codes keep working.
 
