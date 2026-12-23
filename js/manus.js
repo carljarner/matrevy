@@ -376,7 +376,9 @@ async function manusApi(action, body, { prompt = true } = {}) {
   }
   let data = null;
   try { data = await res.json(); } catch (e) { data = null; }
-  if (!res.ok) return { ok: false, message: manusMapError(res.status) };
+  // `status` and `data` are for callers that act on a certain refusal
+  // (ideer.js: 409 stale, 404 not_found).
+  if (!res.ok) return { ok: false, status: res.status, data, message: manusMapError(res.status) };
   if (!data || data.ok !== true) return { ok: false, message: 'Uventet svar fra serveren. Prøv igen senere.' };
   return { ok: true, data };
 }

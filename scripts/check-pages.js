@@ -243,6 +243,13 @@ async function fillWithContent(dir, server) {
       const { sha } = await call('programkladde_read', {}, 'revyst');
       await call('programkladde_save', { medvirkende: 'Test Testesen', ordliste: 'Ord', baseSha: sha }, 'revyst');
     },
+    async ideer() {
+      const { idea } = await call('ideer_save', { text: 'En idé\nmed to linjer', afsender: 'Test' }, 'revyst');
+      await call('ideer_save', { id: idea?.id, rev: idea?.rev, text: 'En rettet idé', afsender: '' }, 'revyst');
+      const extra = await call('ideer_save', { text: 'En idé, der slettes' }, 'revyst');
+      await call('ideer_delete', { id: extra.idea?.id }, 'revyst');
+      await call('ideer_read', {}, 'revyst');
+    },
     async files() {
       // Teknikken, Lydfiler, Albums and Videoer share the upload code.
       const upload = async (tool, folderId, name) => {

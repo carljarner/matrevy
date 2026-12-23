@@ -44,6 +44,7 @@ define('ALBUMS_DATA_DIR', matrevy_env('ALBUMS_DATA_DIR', '/data/albums'));
 define('VIDEOER_DATA_DIR', matrevy_env('VIDEOER_DATA_DIR', '/videoer'));
 define('KOORD_DATA_DIR', matrevy_env('KOORD_DATA_DIR', '/data/koordinator'));
 define('PROGRAMKLADDE_DATA_DIR', matrevy_env('PROGRAMKLADDE_DATA_DIR', '/data/programkladde'));
+define('IDEER_DATA_DIR', matrevy_env('IDEER_DATA_DIR', '/data/ideer'));
 
 // Writable public site files (data/, archive/, posts/, wiki/, plus the
 // worker's generated/ output). Served by Apache via the

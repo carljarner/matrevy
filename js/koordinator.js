@@ -786,6 +786,7 @@ const KOORD_CHECKLIST_DEFAULT = {
     { id: 'kalender', title: 'Kalender', text: 'tilføj de nye datoer, og ret Revyperiode og Revyugen.' },
     { id: 'formularer', title: 'Formularer', text: 'luk sidste års formularer, og lav de nye. Forbind derefter Fravær og Fællesspisning til dem.' },
     { id: 'manus', title: 'Manus', text: 'ret Medvirkende, Ordliste og QR-koder på fanen Program. QR-koden til sangene skal pege på den nye revys mappe.' },
+    { id: 'ideer', title: 'Idéer', text: 'slet de idéer på Manus, der er blevet brugt. Vis siden som revyst for at se dem.' },
     { id: 'program', title: 'Program', text: 'slet sidste års tekst.' },
     { id: 'bandet', title: 'Bandet', text: 'tjek, at "Aktiv mappe" nederst på siden er den nye revy.' },
   ],

@@ -137,3 +137,8 @@ define('KOORD_DATA_DIR', '/absolute/path/to/matrevy-koordinator-data');
 // Never a web-served folder. Layout: programkladde.json, created on the
 // first save.
 define('PROGRAMKLADDE_DATA_DIR', '/absolute/path/to/matrevy-programkladde-data');
+
+// Absolute path on the server for Manus's idea board (texts with an
+// optional sender's name). Never a web-served folder. Layout: ideer.json,
+// created on the first save.
+define('IDEER_DATA_DIR', '/absolute/path/to/matrevy-ideer-data');

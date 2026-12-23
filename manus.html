@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="css/style.css" />
   <link rel="icon" type="image/png" href="img/favicon.png" />
   <link rel="stylesheet" href="css/manus.css" />
+  <link rel="stylesheet" href="css/ideer.css" />
 </head>
 <body>
   <!-- Nav + login rendered by site.js from its central page registry -->
@@ -24,11 +25,22 @@
     <div class="card manus-pdf-links" id="manus-pdf-links" style="display:none"></div>
 
     <div class="manus-layout">
+      <!-- What the left side shows: the upload pool or the idea board
+           (js/ideer.js). First here so it is on top on a phone; ideer.css
+           puts it above the guide box on wider screens. -->
+      <div class="site-segmented ideer-toggle" id="ideer-toggle" role="group" aria-label="Visning">
+        <button type="button" class="active" data-view="manus" aria-pressed="true">Manus</button>
+        <button type="button" data-view="ideer" aria-pressed="false">Idéer</button>
+      </div>
+
       <!-- Upload pool (Sketches / Songs), rendered by manus.js from
            MANUSCRIPTS_DATA (manuscripts-data.js). Each column becomes a
            closed-by-default toggle once this year's manus (scenes.json)
            has content; otherwise it's a plain always-open list. -->
       <div class="manus-columns" id="manus-columns"></div>
+
+      <!-- The idea board, rendered by ideer.js while "Idéer" is chosen. -->
+      <div class="ideer-board" id="ideer-board" style="display:none"></div>
 
       <!-- Static guide box + Upload (revyst+) / Aktfordeling (boss+)
            button, rendered by manus.js — a single mount point since
@@ -93,5 +105,6 @@
   <script src="js/archive-data.js"></script>
   <script src="js/program-data.js"></script>
   <script src="js/manus.js"></script>
+  <script src="js/ideer.js"></script>
 </body>
 </html>

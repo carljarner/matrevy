@@ -1,0 +1,164 @@
+/* =========================================================
+   Matematikrevyen – Idéer (manus.html, js/ideer.js)
+   The "Manus" | "Idéer" toggle above the Manus Guide and the
+   idea board it shows instead of the upload pool's columns.
+   Loaded after manus.css, whose .manus-layout it extends.
+   ========================================================= */
+
+/* --- Toggle placement ----------------------------------------
+   First in .manus-layout, so it is on top on a phone. On wider
+   screens it shares the right column with the guide: the second
+   row takes all the height, so a long list beside them can't
+   push the two apart. */
+@media (min-width: 720px) {
+  .manus-layout { grid-template-rows: auto 1fr; }
+
+  .ideer-toggle {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .manus-guide-col {
+    grid-column: 2;
+    grid-row: 2;
+  }
+
+  .manus-columns,
+  .ideer-board {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+  }
+}
+
+.site-segmented.ideer-toggle { display: flex; }
+
+.site-segmented.ideer-toggle > button {
+  flex: 1;
+  justify-content: center;
+  height: 2rem;
+  font-size: var(--fs-md);
+}
+
+/* --- Board ---------------------------------------------------
+   Equal columns; ideerRender() puts each card in the shortest,
+   counting this gap both ways, so keep it the same in .ideer-col. */
+.ideer-board {
+  display: flex;
+  align-items: flex-start;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.ideer-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.ideer-message {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 1rem 0;
+  color: var(--text-muted);
+}
+
+.ideer-add,
+.ideer-card {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.ideer-add {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0.8rem 1rem;
+  border-style: dashed;
+  border-color: var(--accent-warm);
+  background: transparent;
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+
+.ideer-add-plus {
+  font-size: 1.3rem;
+  line-height: 1;
+}
+
+.ideer-card {
+  display: block;
+  padding: 0.9rem 1rem;
+  text-align: left;
+}
+
+/* The texts keep their line breaks. */
+.ideer-card-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-md);
+  line-height: 1.45;
+}
+
+/* A long text ends in "…"; the whole of it is in the editor. */
+.ideer-card > .ideer-card-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 14;
+  line-clamp: 14;
+  overflow: hidden;
+}
+
+.ideer-card-sender {
+  display: block;
+  margin-top: 0.6rem;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
+}
+
+@media (hover: hover) {
+  .ideer-add:hover,
+  .ideer-card:hover {
+    background: var(--accent-warm-fill);
+    border-color: var(--accent-warm);
+  }
+
+  .ideer-add:hover { color: var(--accent-warm-text); }
+}
+
+.ideer-add:focus-visible,
+.ideer-card:focus-visible {
+  outline: none;
+  border-color: var(--accent-warm);
+  box-shadow: var(--focus-ring);
+}
+
+/* --- Editor --------------------------------------------------- */
+.login-actions.ideer-modal-actions { justify-content: space-between; }
+.login-actions.ideer-modal-actions:has(> :only-child) { justify-content: center; }
+
+/* Somebody else's version of the idea being edited. */
+.ideer-theirs {
+  max-height: 12rem;
+  overflow-y: auto;
+  margin-top: 1rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent-warm);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+
+.ideer-theirs > p { margin: 0; }
+.ideer-theirs > .ideer-card-sender { margin-top: 0.4rem; }

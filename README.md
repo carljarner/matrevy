@@ -12,7 +12,7 @@ Plain HTML/CSS/JS with one PHP file as the write API. There's no framework and n
 | Kalender | `kalender.html` | Public; boss edits events; admin edits Revyperiode/Revyugen |
 | Arkiv | `arkiv.html` | Revyst; admin edits |
 | Wiki | `wiki.html` | Revyst; boss edits |
-| Manus | `manus.html` | Revyst uploads; boss/admin run the production |
+| Manus | `manus.html` | Revyst uploads and shares ideas on the idea board; boss/admin run the production |
 | Budget | `budget.html` | Revyst submits receipts; admin manages |
 | Formularer | `forms.html` | Revyst fills in; boss builds |
 | Fællesspisning | `faellesspisning.html` | Revyst |

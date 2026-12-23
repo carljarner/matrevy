@@ -756,6 +756,26 @@ if (isset($PROGRAMKLADDE_ACTIONS[$action])) {
   programkladde_save($body);
 }
 
+// ── Idéer actions (Manus's idea board) ──
+// Short texts with an optional sender, one board for the whole site: not
+// per revy, and not touched by Afslut revyen, so ideas that weren't used
+// are still there for the next one. Every revyst can add, edit and delete
+// any idea (shared passwords, so nobody owns one). Private IDEER_DATA_DIR,
+// since it holds names. Every write is one idea. Hoisted functions only.
+$IDEER_ACTIONS = [
+  'ideer_read'   => 'revyst', // {ideas: [...]}, newest first
+  'ideer_save'   => 'revyst', // {text, afsender} creates; with {id, rev} replaces → {idea}; 409 stale, 404 not_found
+  'ideer_delete' => 'revyst', // {id}, idempotent
+];
+if (isset($IDEER_ACTIONS[$action])) {
+  if ($LEVEL_RANK[$level] < $LEVEL_RANK[$IDEER_ACTIONS[$action]]) {
+    respond(403, ['error' => 'insufficient_level']);
+  }
+  if ($action === 'ideer_read') ideer_read();
+  if ($action === 'ideer_save') ideer_save($body);
+  ideer_delete($body);
+}
+
 // ── Teknikken actions (the tech crew's Drive-like file store) ──
 // Videos, slides and images in a nested folder tree, in the private
 // TEKNIK_DATA_DIR. One store for the whole site, not per revy, and never
@@ -7719,6 +7739,85 @@ function programkladde_save($body) {
   $json .= "\n";
   if (!json_store_put($path, $json, 0660)) respond(500, ['error' => 'programkladde_storage_unavailable']);
   respond(200, ['ok' => true, 'sha' => sha1($json)]);
+}
+
+// ── Idéer (IDEER_DATA_DIR/ideer.json) ──
+// {ideas: [{id, text, afsender, rev, createdAt, updatedAt}], updatedAt},
+// newest first. `rev` goes up by one with every edit: a save names the one
+// it was built on, and another one is 409 `stale` with the live idea, so
+// nobody's edit is replaced without being seen. Created on the first save.
+
+function ideer_path() {
+  if (!defined('IDEER_DATA_DIR') || !is_string(IDEER_DATA_DIR) || IDEER_DATA_DIR === '') {
+    respond(500, ['error' => 'ideer_not_configured']);
+  }
+  return rtrim(IDEER_DATA_DIR, '/') . '/ideer.json';
+}
+
+function ideer_max_chars() {
+  return 5000; // ↔ IDEER_MAX_CHARS in js/ideer.js
+}
+
+function ideer_list($doc) {
+  return (is_array($doc['ideas'] ?? null) && array_is_list($doc['ideas'])) ? $doc['ideas'] : [];
+}
+
+// $mutate gets the list of ideas and returns the new one.
+function ideer_mutate($mutate) {
+  $path = ideer_path();
+  $dir = dirname($path);
+  if (!is_dir($dir) && !@mkdir($dir, 0770, true) && !is_dir($dir)) {
+    respond(500, ['error' => 'ideer_storage_unavailable']);
+  }
+  json_store_mutate($path, [], function ($doc) use ($mutate) {
+    return ['ideas' => $mutate(ideer_list($doc))];
+  }, 'ideer_storage_unavailable', true, 0660);
+}
+
+function ideer_read() {
+  respond(200, ['ok' => true, 'ideas' => ideer_list(json_store_load(ideer_path(), []))]);
+}
+
+function ideer_save($body) {
+  $text = $body['text'] ?? null;
+  $afsender = $body['afsender'] ?? '';
+  if (!is_string($text) || !koord_note_line($afsender, 100)) respond(400, ['error' => 'invalid_shape']);
+  $text = trim(str_replace("\r", '', $text));
+  if ($text === '' || mb_strlen($text) > ideer_max_chars() || preg_match('/[\x00-\x08\x0b-\x1f\x7f]/', $text)) {
+    respond(400, ['error' => 'invalid_shape']);
+  }
+  $fields = ['text' => $text, 'afsender' => trim($afsender)];
+  $id = $body['id'] ?? null;
+  $rev = $body['rev'] ?? null;
+  if ($id !== null && (!koord_note_valid_id($id) || !is_int($rev))) respond(400, ['error' => 'invalid_shape']);
+
+  $saved = null;
+  ideer_mutate(function ($ideas) use ($id, $rev, $fields, &$saved) {
+    $now = date('c');
+    if ($id === null) {
+      if (count($ideas) >= 1000) respond(400, ['error' => 'too_many_ideas']);
+      $saved = ['id' => dechex(time()) . bin2hex(random_bytes(4))] + $fields
+        + ['rev' => 1, 'createdAt' => $now, 'updatedAt' => $now];
+      array_unshift($ideas, $saved);
+      return $ideas;
+    }
+    foreach ($ideas as $i => $idea) {
+      if (($idea['id'] ?? null) !== $id) continue;
+      if (($idea['rev'] ?? null) !== $rev) respond(409, ['error' => 'stale', 'idea' => $idea]);
+      $saved = array_merge($idea, $fields, ['rev' => $rev + 1, 'updatedAt' => $now]);
+      $ideas[$i] = $saved;
+      return $ideas;
+    }
+    respond(404, ['error' => 'not_found']);
+  });
+  respond(200, ['ok' => true, 'idea' => $saved]);
+}
+
+function ideer_delete($body) {
+  $id = $body['id'] ?? null;
+  if (!koord_note_valid_id($id)) respond(400, ['error' => 'invalid_shape']);
+  ideer_mutate(fn($ideas) => array_values(array_filter($ideas, fn($idea) => ($idea['id'] ?? null) !== $id)));
+  respond(200, ['ok' => true]);
 }
 
 function handle_lokaler($action, $body) {
