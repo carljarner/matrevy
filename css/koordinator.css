@@ -627,7 +627,21 @@
   }
 }
 
-/* Lokalebooking/Fravær's heading row is the shared .site-collapse toggle. */
+/* Lokalebooking/Fravær's heading row is the shared .site-collapse toggle.
+   Lokalebooking's revy picker sits to its right, outside the toggle, and
+   stays on the same row (its label drops on a narrow phone, like
+   Masterplan's, via .koord-mp-plan-picker-label's own rule). */
+.koord-lok-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.koord-lok-head .site-collapse-heading {
+  flex: 1 1 auto;
+  min-width: 0;
+}
 
 .koord-lok-body { margin-top: 0.4rem; }
 

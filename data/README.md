@@ -369,7 +369,8 @@ comments.
 {
   "rooms":    [{ "id": "r-seed-00", "name": "Store UP1" }],
   "bookings": { "r-seed-00": { "2026-11-12": "x", "2026-11-19": "Matkantinen" } },
-  "other":    [{ "id": "o-…", "event": "Infomøde d. 19/9", "booking": "A107 17-22" }]
+  "other":    [{ "id": "o-…", "event": "Infomøde d. 19/9", "booking": "A107 17-22" }],
+  "years":    { "MatRevy_2026": { "rooms": […], "bookings": {…}, "other": […], "range": {…} } }
 }
 ```
 
@@ -377,6 +378,7 @@ comments.
 - `rooms` are the grid's rows (order = display order). The **columns are never stored**: they are every `ove`/`forestilling` day in Kalender within `range` (optional `{start, end}` ISO dates, set by the admin's "Øvedage fra/til"; absent = the current rolling half-year), plus the day after the last `forestilling` ("Rengøring").
 - `bookings` is free text keyed by room `id` then ISO date — not by calendar event, so rooms carry over between years and moving an event never orphans a cell. Bookings for dates no longer shown stay in the file, unrendered. Empty strings are dropped on save; an empty map may come back as `[]` from PHP (the client treats it as `{}`).
 - `other` is the free-form "Øvrige bookinger" list under the grid.
+- The top level is the **current production's** sheet (what Øveplan reads). `years` holds every revy closed since per-revy sheets existed, keyed by Arkiv folder: Koordinator's Afslut revyen (`lokaler_archive`) files the top level there (with the range it showed) and empties `bookings`/`other`/`range` for the next revy, keeping `rooms`. A `lokaler` save with `folder` writes that filed year (only one that exists, else `404 unknown_year`).
 - The signed booking-form PDFs are **not** here: they live in the private `LOKALER_DATA_DIR` (`files.json` + `files/<id>.pdf`), via the admin `lokaler_*` actions.
 
 ## Schema: fravaer.json
@@ -396,6 +398,7 @@ comments.
 - `source` marks a row imported from the connected form. Rows are imported once per answer (`connection.importedIds`) and never touched again, so hand edits and deletions stick.
 - `connection` (or `null`) is written only by the server (`fravaer_save_connection`, and `forms_submit`'s import); a `fravaer` save keeps whatever is live. `dayFields` maps a form field id to the date its answer belongs to.
 - Created by the first save or connection — no manual setup on the server.
+- Belongs to one revy: Afslut revyen empties it (`fravaer_reset`: no rows, `connection: null`), and while no revy is active a `fravaer` save and a new connection answer `409 no_production`.
 
 ## Schema: gantt.json
 

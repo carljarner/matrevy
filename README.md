@@ -111,7 +111,7 @@ Then open the HTML files directly (`file://`) or serve the folder with any stati
 
 ## A new production
 
-Koordinator → **Arkivering**: generate the PDFs, then **Afslut revyen** (archives the year and empties Manus), then **Start ny revy** (name and folder for the next one).
+Koordinator → **Arkivering**: generate the PDFs, then **Afslut revyen** (archives the year, empties Manus and Fravær, files Lokalebooking under the revy and deletes the signed booking forms), then **Start ny revy** (name and folder for the next one).
 
 ## Drift (operations)
 

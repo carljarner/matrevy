@@ -484,6 +484,32 @@ async function koordCloseYear({ closingFolder, closingName, closingYear }, onPro
   const notesRes = await koordBudgetApi('koord_notes_archive', { folder: closingFolder, name: closingName });
   if (!notesRes.ok) throw new Error(notesRes.message || 'Kunne ikke arkivere fællesbeskeder og tjeklister.');
 
+  // Lokalebooking files this year's sheet under the revy (the next revy
+  // keeps the rooms) and deletes the signed forms; Fravær starts over
+  // empty and disconnected. Pending edits are saved first so they're
+  // filed with the rest.
+  onProgress('Arkiverer lokalebookingen og sletter underskrevne blanketter...');
+  await koordLokAutosave.flush();
+  await koordFraAutosave.flush();
+  if (koordLokAutosave.hasUnsaved() || koordFraAutosave.hasUnsaved()) {
+    throw new Error('Lokalebooking eller Fravær har ændringer, der ikke kunne gemmes. Prøv igen.');
+  }
+  const lokRes = await koordBudgetApi('lokaler_archive', { folder: closingFolder, range: koordLokCurrentRange() });
+  if (!lokRes.ok) throw new Error(lokRes.message || 'Kunne ikke arkivere lokalebookingen.');
+  if (lokRes.data.data) {
+    koordLokalerOverride = lokRes.data.data;
+    siteSaveOverride('lokaler', koordLokalerOverride);
+  }
+  lokalerDraft = null;
+  koordLokFiles = [];
+
+  onProgress('Nulstiller Fravær...');
+  const fraRes = await koordBudgetApi('fravaer_reset', {});
+  if (!fraRes.ok) throw new Error(fraRes.message || 'Kunne ikke nulstille Fravær.');
+  koordFraConnection = null;
+  koordFraSetOverride([]);
+  fravaerDraft = null;
+
   onProgress('Nulstiller scener og rollebesætning...');
   const resetActs = [
     { act: '1', label: 'Akt 1', scenes: [] },
@@ -571,6 +597,9 @@ async function koordStartNewYear(newFolder, productionName, productionYear, onPr
   const configRes = await siteSaveResource('config', newConfig);
   if (!configRes.ok) throw new Error(configRes.message || 'Kunne ikke skifte produktionsmappe.');
   koordSaveConfigOverride(newConfig);
+  // Lokalebooking opens on the new revy's sheet in this browser.
+  koordLokFolder = newFolder;
+  try { localStorage.setItem(KOORD_LOK_REVY_KEY, newFolder); } catch (e) { /* ignore */ }
   onProgress('Færdig!');
 }
 
@@ -624,8 +653,9 @@ function renderKoordGuide() {
   container.appendChild(el('h3', 'koord-step-heading', 'Afslut revyen'));
   container.appendChild(el('p', null,
     'Gemmer et snapshot af scener og rollebesætning i arkivet, nulstiller Manus (scener, rollebesætning og indsendte ' +
-    'manuskripter), sletter alle filer i Teknikken, samler årets fællesbeskeder og tjeklister i en sammenfoldet sektion ' +
-    'for revyen og lukker den aktive produktionsmappe. Revyster kan derefter ikke ' +
+    'manuskripter), sletter alle filer i Teknikken og Lydfiler, samler årets fællesbeskeder og tjeklister i en sammenfoldet sektion ' +
+    'for revyen, gemmer årets lokalebooking under revyen (lokalerne følger med til næste år), sletter de underskrevne ' +
+    'blanketter, nulstiller Fravær og dets formular og lukker den aktive produktionsmappe. Revyster kan derefter ikke ' +
     'længere indsende manus eller uploade til teknikken. Revyen kan først afsluttes, når Teknikken og Manus er markeret ' +
     'som klar til arkivering ovenfor.'));
   const ready = config.archiveReadyTeknik === true && config.archiveReadyManus === true;
@@ -733,7 +763,8 @@ function openCloseYearModal(closingFolder) {
   const intro = el('p', 'koord-modal-intro',
     `Dette gemmer et snapshot af den nuværende produktion ("${closingFolder}") i arkivet, nulstiller Manus (scener, rollebesætning, indsendte manuskripter) og lukker den aktive produktionsmappe. Revyster kan herefter ikke indsende manuskripter eller uploade til Teknikken, før en ny revy startes.`);
   form.appendChild(intro);
-  form.appendChild(el('p', 'koord-modal-warning', 'Alle filer i Teknikken slettes permanent. Det kan ikke fortrydes.'));
+  form.appendChild(el('p', 'koord-modal-warning',
+    'Alle filer i Teknikken og Lydfiler og alle underskrevne blanketter slettes permanent, og Fravær nulstilles. Det kan ikke fortrydes.'));
 
   const nameInput = document.createElement('input');
   nameInput.type = 'text';
@@ -1973,10 +2004,68 @@ function openKoordBudgetEditor() {
 // Kalender event never orphans a cell. Grid + "Øvrige bookinger" are one
 // auto-saved draft, like Masterplan. Signed booking forms are PDFs in a
 // private server store (lokaler_* actions), uploaded/removed live.
+//
+// One sheet per revy, picked like Kostumetinder's: the current production's
+// sheet is the file's top level (what Øveplan reads); Afslut revyen files
+// it under `years.<folder>` (lokaler_archive) and empties the top level
+// for the next revy. A filed year stays editable here (admin = above boss,
+// who may edit any year on the other per-revy pages). The override shadow
+// holds the whole file.
 let koordLokalerOverride = siteLoadOverride('lokaler');
 
+function getEffectiveLokalerFile() {
+  return koordLokalerOverride || (typeof LOKALER_DATA !== 'undefined' ? LOKALER_DATA : null) || {};
+}
+
+// The current production's sheet (the file's top level).
 function getEffectiveLokalerDoc() {
-  return koordLokNormalizeDoc(koordLokalerOverride || (typeof LOKALER_DATA !== 'undefined' ? LOKALER_DATA : null) || {});
+  return koordLokNormalizeDoc(getEffectiveLokalerFile());
+}
+
+// The filed years' sheets by folder (PHP writes an empty map as []).
+function koordLokYears(file) {
+  const years = file && file.years;
+  return (years && typeof years === 'object' && !Array.isArray(years)) ? years : {};
+}
+
+// The sheet behind a key ('' = current), or null for a revy without one.
+function koordLokSheetOf(file, key) {
+  if (!key) return koordLokNormalizeDoc(file);
+  const sheet = koordLokYears(file)[key];
+  return sheet ? koordLokNormalizeDoc(sheet) : null;
+}
+
+// ── Lokalebooking: revy picker ──
+const KOORD_LOK_REVY_KEY = 'matrevy-koord-lok-revy';
+let koordLokFolder = null; // the picked revy's folder; null until the tab first renders
+
+// Newest first, like Kostumetinder's picker: every Arkiv year plus the
+// current production while it has no Arkiv entry yet.
+function koordLokRevyOptions() {
+  const options = getEffectiveArchiveYears().filter((y) => y && y.folder)
+    .map((y) => ({ value: y.folder, label: y.name || y.folder, year: Number(y.year) || 0 }));
+  const current = koordConfig().currentProductionFolder || '';
+  if (current && !options.some((o) => o.value === current)) {
+    const m = /\d{4}/.exec(current);
+    options.push({ value: current, label: current.replace(/_/g, ' '), year: m ? Number(m[0]) : 9999 });
+  }
+  return options.sort((a, b) => (b.year - a.year) || a.label.localeCompare(b.label, 'da'));
+}
+
+function koordLokInitialFolder(options) {
+  let stored = '';
+  try { stored = localStorage.getItem(KOORD_LOK_REVY_KEY) || ''; } catch (e) { /* ignore */ }
+  if (stored && options.some((o) => o.value === stored)) return stored;
+  const current = koordConfig().currentProductionFolder || '';
+  if (current) return current;
+  return options.length ? options[0].value : '';
+}
+
+// Which sheet the picked revy is: '' = the current production's (top
+// level), else the folder of a filed year.
+function koordLokKey() {
+  const current = koordConfig().currentProductionFolder || '';
+  return (current && koordLokFolder === current) ? '' : (koordLokFolder || '');
 }
 
 function koordLokNormalizeDoc(doc) {
@@ -2003,7 +2092,16 @@ function koordLokRange() {
   return (lokalerDraft && koordLokValidRange(lokalerDraft.range)) ? lokalerDraft.range : koordLokHalfYearRange();
 }
 
-let lokalerDraft = null;
+// The current production's window, whichever revy Lokalebooking shows:
+// Fravær's columns always follow this year's sheet.
+function koordLokCurrentRange() {
+  if (lokalerDraft && koordLokDraftKey === '') return koordLokRange();
+  const doc = getEffectiveLokalerDoc();
+  return koordLokValidRange(doc.range) ? doc.range : koordLokHalfYearRange();
+}
+
+let lokalerDraft = null;           // the picked revy's sheet; null while it has none
+let koordLokDraftKey = '';         // koordLokKey() the draft was made for
 let lokalerLastSavedSnapshot = '';
 // The sheet as this tab last knew it on the server — the merge base.
 let lokalerBase = null;
@@ -2019,13 +2117,22 @@ const KOORD_LOK_DEFAULT_ROOMS = [
 ];
 
 function koordLokEnsureDraft() {
-  if (lokalerDraft) return;
-  lokalerDraft = structuredClone(getEffectiveLokalerDoc());
+  const key = koordLokKey();
+  if (lokalerDraft && koordLokDraftKey === key) return;
+  koordLokDraftKey = key;
+  const sheet = koordLokSheetOf(getEffectiveLokalerFile(), key);
+  if (!sheet) {
+    lokalerDraft = null;
+    lokalerBase = null;
+    lokalerLastSavedSnapshot = '';
+    return;
+  }
+  lokalerDraft = structuredClone(sheet);
   lokalerLastSavedSnapshot = JSON.stringify(lokalerDraft);
   lokalerBase = structuredClone(lokalerDraft);
   const neverSaved = !lokalerDraft.rooms.length && !Object.keys(lokalerDraft.bookings).length
     && !lokalerDraft.other.length && !lokalerDraft.range;
-  if (neverSaved) {
+  if (neverSaved && key === '') {
     lokalerDraft.rooms = KOORD_LOK_DEFAULT_ROOMS.map((name) => ({ id: koordMpNewId('r'), name }));
   }
 }
@@ -2078,9 +2185,8 @@ function koordLokAddDays(iso, n) {
 }
 
 // [{date, titles}] sorted by date — one column per date, however many
-// events fall on it.
-function koordLokalerDays() {
-  const range = koordLokRange();
+// events fall on it. `range` defaults to the shown sheet's window.
+function koordLokalerDays(range = koordLokRange()) {
   const byDate = new Map();
   const timesByDate = new Map();
   const addTitle = (date, title) => {
@@ -2191,7 +2297,7 @@ function koordLokWireGridKeys(table) {
 // a keystroke (that would steal focus).
 function renderLokGrid() {
   const mount = document.getElementById('koord-lok-grid');
-  if (!mount) return;
+  if (!mount || !lokalerDraft) return;
   mount.textContent = '';
   const days = koordLokalerDays();
   const rooms = lokalerDraft.rooms;
@@ -2306,7 +2412,7 @@ function renderLokGrid() {
 
 function renderLokOther() {
   const mount = document.getElementById('koord-lok-other');
-  if (!mount) return;
+  if (!mount || !lokalerDraft) return;
   mount.textContent = '';
   const rows = lokalerDraft.other;
 
@@ -2395,14 +2501,33 @@ function koordLokMergeDoc(base, mine, theirs, ctx) {
 // draft is kept (no re-render) unless someone else's changes came in.
 async function koordLokSaveNow() {
   if (!lokalerDraft) return { ok: true, message: '' };
+  const key = koordLokDraftKey;
   const snapshot = JSON.stringify(lokalerDraft);
   const mine = JSON.parse(snapshot);
-  const result = await koordSaveMerged('lokaler', (live, ctx) =>
-    koordLokMergeDoc(lokalerBase, mine, koordLokNormalizeDoc(live), ctx));
+  let liveFile = null;
+  const result = await koordSaveMerged('lokaler', (live, ctx) => {
+    liveFile = live || {};
+    const theirs = koordLokSheetOf(liveFile, key);
+    if (!theirs) return 'Revyens lokalebooking findes ikke længere. Genindlæs siden.';
+    const merged = koordLokMergeDoc(lokalerBase, mine, theirs, ctx);
+    return key ? { ...merged, folder: key } : merged;
+  });
   if (!result.ok) return result;
-  const merged = result.payload;
-  koordLokalerOverride = merged;
-  siteSaveOverride('lokaler', merged);
+  const merged = { ...result.payload };
+  delete merged.folder;
+  // The whole file as it now is on the server: the live read with this
+  // sheet replaced.
+  const file = structuredClone(liveFile);
+  if (key) {
+    file.years = { ...koordLokYears(file), [key]: merged };
+  } else {
+    Object.assign(file, merged);
+    if (!merged.range) delete file.range;
+  }
+  koordLokalerOverride = file;
+  siteSaveOverride('lokaler', file);
+  // Switched to another revy while this saved: that draft isn't ours.
+  if (key !== koordLokDraftKey) return result;
   lokalerBase = structuredClone(merged);
   if (result.ctx.tookTheirs && lokalerDraft) {
     lokalerDraft = koordLokMergeDoc(mine, lokalerDraft, merged, { tookTheirs: false, conflicts: 0 });
@@ -2712,8 +2837,9 @@ function koordLokWireFileDrop(zone) {
 
 // The card's heading as the shared collapse row (siteCollapseHeading):
 // the whole head row toggles the body below it, state remembered per
-// browser under `storageKey`. Lokalebooking, Fravær.
-function koordCollapsibleCard(card, title, storageKey) {
+// browser under `storageKey`. Lokalebooking, Fravær. `headExtra` (the
+// revy picker) sits to the right of the toggle, outside it.
+function koordCollapsibleCard(card, title, storageKey, headExtra = null) {
   const body = el('div', 'koord-lok-body');
   let collapsed = false;
   try { collapsed = localStorage.getItem(storageKey) === '1'; } catch (e) { /* ignore */ }
@@ -2724,17 +2850,71 @@ function koordCollapsibleCard(card, title, storageKey) {
       try { localStorage.setItem(storageKey, open ? '0' : '1'); } catch (e) { /* ignore */ }
     },
   });
-  card.append(heading, body);
+  if (headExtra) {
+    const head = el('div', 'koord-lok-head');
+    head.append(heading, headExtra);
+    card.append(head, body);
+  } else {
+    card.append(heading, body);
+  }
   return body;
 }
 
 function renderLokalerTab(container) {
-  koordLokEnsureDraft();
-
   const card = el('section', 'card koord-lok-card');
+  container.appendChild(card);
+  renderLokCard(card);
+
+  renderFravaerCard(container);
+}
+
+// Saves what's pending first, so a switch never drops an edit; a failed
+// save keeps the old revy (the picker goes back).
+async function koordLokSwitchRevy(folder, card) {
+  if (folder === koordLokFolder) return;
+  await koordLokAutosave.flush();
+  if (koordLokAutosave.hasUnsaved()) {
+    siteShowToast('Lokalebookingen kunne ikke gemmes, så der er ikke skiftet revy. Prøv igen.');
+    renderLokCard(card);
+    return;
+  }
+  koordLokFolder = folder;
+  try { localStorage.setItem(KOORD_LOK_REVY_KEY, folder); } catch (e) { /* ignore */ }
+  renderLokCard(card);
+}
+
+// The whole Lokalebooking card for the picked revy, rebuilt on a switch.
+function renderLokCard(card) {
+  card.textContent = '';
+  const options = koordLokRevyOptions();
+  if (koordLokFolder === null || !options.some((o) => o.value === koordLokFolder)) {
+    koordLokFolder = koordLokInitialFolder(options);
+  }
+  koordLokEnsureDraft();
+  koordLokRangeFields = null;
+
+  let picker = null;
+  if (options.length) {
+    picker = el('div', 'koord-mp-plan-picker');
+    picker.appendChild(el('span', 'koord-mp-plan-picker-label', 'Viser for:'));
+    const dd = siteCreateDropdownField(options.map(({ value, label }) => ({ value, label })), koordLokFolder);
+    dd.classList.add('site-toolbar-control');
+    dd.setAttribute('aria-label', 'Revy');
+    dd.addEventListener('change', () => koordLokSwitchRevy(dd.value, card));
+    picker.appendChild(dd);
+  }
   // Everything below the heading lives in `body`, so the heading row can
   // collapse the whole section (remembered per browser).
-  const body = koordCollapsibleCard(card, 'Lokalebooking', KOORD_LOK_COLLAPSED_KEY);
+  const body = koordCollapsibleCard(card, 'Lokalebooking', KOORD_LOK_COLLAPSED_KEY, picker);
+
+  if (!lokalerDraft) {
+    body.appendChild(el('p', 'koord-lok-empty', options.length
+      ? 'Der er ingen lokalebooking gemt for denne revy.'
+      : 'Der er ingen revyer endnu. Start en ny revy under Arkivering.'));
+    return;
+  }
+  // The signed forms only belong to the running revy (Afslut deletes them).
+  const isCurrent = koordLokDraftKey === '';
 
   // Hint text left, the Fra/Til period right, on one row (wraps when narrow).
   const topRow = el('div', 'koord-lok-top');
@@ -2758,7 +2938,7 @@ function renderLokalerTab(container) {
     lokalerDraft.range = { start, end };
     koordLokUpdateSaveStatus();
     renderLokGrid();
-    renderFraGrid();
+    if (isCurrent) renderFraGrid();
   }
   koordLokRangeFields = { fromField, toField };
   fromField.addEventListener('change', () => onRangeChange(fromField));
@@ -2786,13 +2966,15 @@ function renderLokalerTab(container) {
   otherCol.appendChild(other);
   columns.appendChild(otherCol);
 
-  const filesSection = el('div', 'koord-lok-column koord-lok-files-section');
-  filesSection.appendChild(el('h3', 'koord-step-heading', 'Underskrevne blanketter'));
-  const files = el('div');
-  files.id = 'koord-lok-files';
-  filesSection.appendChild(files);
-  koordLokWireFileDrop(filesSection);
-  columns.appendChild(filesSection);
+  if (isCurrent) {
+    const filesSection = el('div', 'koord-lok-column koord-lok-files-section');
+    filesSection.appendChild(el('h3', 'koord-step-heading', 'Underskrevne blanketter'));
+    const files = el('div');
+    files.id = 'koord-lok-files';
+    filesSection.appendChild(files);
+    koordLokWireFileDrop(filesSection);
+    columns.appendChild(filesSection);
+  }
   body.appendChild(columns);
 
   const saveBar = el('div', 'koord-mp-save-bar koord-lok-save-bar');
@@ -2802,15 +2984,14 @@ function renderLokalerTab(container) {
   saveGroup.appendChild(status);
   saveBar.appendChild(saveGroup);
   body.appendChild(saveBar);
-  container.appendChild(card);
-
-  renderFravaerCard(container);
 
   renderLokGrid();
   renderLokOther();
   koordLokPaintSaveStatus();
-  renderLokFiles();
-  if (koordLokFiles === null) koordLokLoadFiles();
+  if (isCurrent) {
+    renderLokFiles();
+    if (koordLokFiles === null) koordLokLoadFiles();
+  }
 }
 
 // ── Fravær (people × rehearsal days) ─────────────────────────
@@ -3384,7 +3565,7 @@ function renderFraGrid() {
   const mount = document.getElementById('koord-fra-grid');
   if (!mount || !fravaerDraft) return;
   mount.textContent = '';
-  const days = koordLokalerDays();
+  const days = koordLokalerDays(koordLokCurrentRange());
   const rows = fravaerDraft.rows;
   const { castRows, others } = koordFraDisplayRows();
 
@@ -3511,7 +3692,7 @@ function koordFraPaintConnection() {
 // or "18/10" → ISO date; the year defaults to the Fra/Til window's.
 function koordFraDateFromLabel(label) {
   const text = String(label || '').toLowerCase();
-  const defaultYear = Number(koordLokRange().start.slice(0, 4));
+  const defaultYear = Number(koordLokCurrentRange().start.slice(0, 4));
   const iso = (y, m, d) => {
     const date = new Date(y, m - 1, d);
     if (date.getFullYear() !== y || date.getMonth() !== m - 1 || date.getDate() !== d) return null;
@@ -3605,7 +3786,7 @@ async function koordFraOpenConnectModal() {
         const label = el('span', 'koord-fra-map-label', f.label || '(uden titel)');
         label.title = f.label || '';
         row.appendChild(label);
-        const dateField = siteCreateDateField(guess || koordLokRange().start);
+        const dateField = siteCreateDateField(guess || koordLokCurrentRange().start);
         dateField.addEventListener('change', () => { checkbox.checked = true; });
         row.appendChild(dateField);
         list.appendChild(row);
@@ -3680,9 +3861,18 @@ async function koordFraOpenConnectModal() {
 }
 
 function renderFravaerCard(container) {
-  koordFraEnsureDraft();
   const card = el('section', 'card koord-lok-card koord-fra-card');
   const body = koordCollapsibleCard(card, 'Fravær', KOORD_FRA_COLLAPSED_KEY);
+  // Afslut revyen empties Fravær and its form (fravaer_reset); it stays a
+  // blank section until Start ny revy (the server refuses saves and a new
+  // connection until then).
+  if (!koordConfig().currentProductionFolder) {
+    body.appendChild(el('p', 'koord-lok-empty',
+      'Der er ingen aktiv revy. Fravær kan bruges og forbindes til en formular igen, når en ny revy er startet under Arkivering.'));
+    container.appendChild(card);
+    return;
+  }
+  koordFraEnsureDraft();
 
   const topRow = el('div', 'koord-lok-top');
   const hint = el('p', 'koord-lok-hint',

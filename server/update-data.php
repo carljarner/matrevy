@@ -472,6 +472,7 @@ $LOKALER_ACTIONS = [
   'lokaler_rename_file' => 'admin', // the shown/download name only
   'lokaler_delete_file' => 'admin', // idempotent
   'lokaler_file'        => 'admin', // streams one file's bytes (not JSON)
+  'lokaler_archive'     => 'admin', // Afslut revyen: file the sheet under its revy, delete every PDF
 ];
 if (isset($LOKALER_ACTIONS[$action])) {
   if ($LEVEL_RANK[$level] < $LEVEL_RANK[$LOKALER_ACTIONS[$action]]) {
@@ -486,11 +487,13 @@ if (isset($LOKALER_ACTIONS[$action])) {
 // imported from. Hoisted functions only (early dispatch).
 $FRAVAER_ACTIONS = [
   'fravaer_save_connection' => 'admin', // connect (imports right away) or {formId:null} to disconnect
+  'fravaer_reset'           => 'admin', // Afslut revyen: no rows, no form
 ];
 if (isset($FRAVAER_ACTIONS[$action])) {
   if ($LEVEL_RANK[$level] < $LEVEL_RANK[$FRAVAER_ACTIONS[$action]]) {
     respond(403, ['error' => 'insufficient_level']);
   }
+  if ($action === 'fravaer_reset') fravaer_reset();
   fravaer_save_connection($body);
 }
 
@@ -6862,6 +6865,69 @@ function lokaler_file($body) {
   exit;
 }
 
+// Koordinator's Afslut revyen. Files the booking sheet (data/lokaler.json's
+// top level) under `years.<folder>` and starts the next revy's sheet with
+// the same rooms but no bookings, no Øvrige bookinger and no range, all in
+// one write. Then deletes every signed form: they're only needed while the
+// revy runs. `range` is the window the page showed (its fallback when the
+// sheet never saved one), so the filed year keeps its own day columns
+// instead of following today's half-year. Re-runnable: a year already
+// filed is never overwritten, so a second run only empties the (already
+// empty) current sheet again.
+function lokaler_archive($body) {
+  $folder = $body['folder'] ?? null;
+  if (!is_string($folder) || !preg_match('/^[A-Za-z0-9_-]{1,100}$/', $folder)) {
+    respond(400, ['error' => 'invalid_shape']);
+  }
+  $fallbackRange = lokaler_clean_range($body['range'] ?? null);
+
+  $data = null;
+  [$getStatus] = github_api('GET', 'contents/data/lokaler.json');
+  if ($getStatus === 200) {
+    update_file('data/lokaler.json', function ($json) use ($folder, $fallbackRange, &$data) {
+      $years = (isset($json['years']) && is_array($json['years'])) ? $json['years'] : [];
+      if (!isset($years[$folder])) {
+        $sheet = [
+          'rooms' => is_array($json['rooms'] ?? null) ? $json['rooms'] : [],
+          'bookings' => (object) (is_array($json['bookings'] ?? null) ? $json['bookings'] : []),
+          'other' => is_array($json['other'] ?? null) ? $json['other'] : [],
+        ];
+        $range = lokaler_clean_range($json['range'] ?? null) ?? $fallbackRange;
+        if ($range) $sheet['range'] = $range;
+        $years[$folder] = $sheet;
+      }
+      $json['years'] = (object) $years;
+      $json['bookings'] = (object) [];
+      $json['other'] = [];
+      unset($json['range']);
+      $data = $json;
+      return $json;
+    }, 'Arkivér lokalebooking via Koordinator');
+  } elseif ($getStatus !== 404) {
+    respond(502, ['error' => 'github_read_failed', 'file' => 'data/lokaler.json']);
+  }
+
+  lokaler_mutate(function ($doc) {
+    $doc['files'] = [];
+    return $doc;
+  });
+  foreach (glob(lokaler_dir() . '/files/*') ?: [] as $path) {
+    if (is_file($path)) @unlink($path);
+  }
+  respond(200, ['ok' => true, 'data' => $data]);
+}
+
+// A {start, end} window of ISO dates, or null when it isn't one.
+function lokaler_clean_range($range) {
+  if (!is_array($range) || !isset($range['start'], $range['end'])
+      || !is_string($range['start']) || !preg_match('#^\d{4}-\d{2}-\d{2}$#', $range['start'])
+      || !is_string($range['end']) || !preg_match('#^\d{4}-\d{2}-\d{2}$#', $range['end'])
+      || $range['start'] > $range['end']) {
+    return null;
+  }
+  return ['start' => $range['start'], 'end' => $range['end']];
+}
+
 // ── Koordinator logins (KOORD_DATA_DIR/logins.json) ──
 // {title, accounts: [{id, title, email, password, phone}], updatedAt}:
 // the card's own heading plus the accounts in the page's order. Nothing
@@ -7401,6 +7467,7 @@ function handle_lokaler($action, $body) {
     case 'lokaler_rename_file': return lokaler_rename_file($body);
     case 'lokaler_delete_file': return lokaler_delete_file($body);
     case 'lokaler_file':        return lokaler_file($body);
+    case 'lokaler_archive':     return lokaler_archive($body);
   }
   respond(400, ['error' => 'unknown_action']);
 }
@@ -10520,7 +10587,15 @@ function save_masterplan($payload) {
 // rooms carry over from year to year). `other` is the free-form list of
 // one-off bookings under the grid. Signed PDFs live in the private
 // LOKALER_DATA_DIR instead (lokaler_* actions above).
+// `folder` (optional): a revy filed by Afslut revyen (lokaler_archive), whose
+// sheet lives under `years.<folder>`; without it the current sheet at the
+// top level is saved. Only a year that was filed can be saved, so a bad
+// folder never creates one.
 function save_lokaler($payload) {
+  $folder = $payload['folder'] ?? '';
+  if (!is_string($folder) || ($folder !== '' && !preg_match('/^[A-Za-z0-9_-]{1,100}$/', $folder))) {
+    respond(400, ['error' => 'invalid_lokaler_shape']);
+  }
   $rooms = $payload['rooms'] ?? null;
   $bookings = $payload['bookings'] ?? [];
   $other = $payload['other'] ?? null;
@@ -10597,10 +10672,19 @@ function save_lokaler($payload) {
     ]);
   }
 
-  $sha = update_file('data/lokaler.json', function ($json) use ($cleanRooms, $cleanBookings, $cleanOther, $cleanRange) {
-    $json['rooms'] = $cleanRooms;
-    $json['bookings'] = (object) $cleanBookings;
-    $json['other'] = $cleanOther;
+  $sha = update_file('data/lokaler.json', function ($json) use ($folder, $cleanRooms, $cleanBookings, $cleanOther, $cleanRange) {
+    $sheet = ['rooms' => $cleanRooms, 'bookings' => (object) $cleanBookings, 'other' => $cleanOther];
+    if ($cleanRange) $sheet['range'] = $cleanRange;
+    if ($folder !== '') {
+      if (!is_array($json['years'] ?? null) || !isset($json['years'][$folder])) {
+        respond(404, ['error' => 'unknown_year']);
+      }
+      $json['years'][$folder] = $sheet;
+      return $json;
+    }
+    $json['rooms'] = $sheet['rooms'];
+    $json['bookings'] = $sheet['bookings'];
+    $json['other'] = $sheet['other'];
     if ($cleanRange) $json['range'] = $cleanRange;
     else unset($json['range']);
     return $json;
@@ -10881,6 +10965,11 @@ function fravaer_maybe_import($formId) {
 // unless `reimport: true`, which imports every answer again.
 function fravaer_save_connection($body) {
   $formId = array_key_exists('formId', $body) ? $body['formId'] : null;
+  // Fravær belongs to one revy: Afslut empties it, and it can only be
+  // connected again once Start ny revy has set a new production folder.
+  if ($formId !== null && manus_current_production_folder() === null) {
+    respond(409, ['error' => 'no_production']);
+  }
   if ($formId === null) {
     $result = fravaer_write(function ($doc) {
       $doc['connection'] = null;
@@ -10918,6 +11007,16 @@ function fravaer_save_connection($body) {
       return fravaer_import_responses($doc) ?? $doc;
     }, 'Forbind fravær-formular via Koordinator');
   }
+  if (!$result['ok']) respond(502, ['error' => 'github_write_failed', 'file' => 'data/fravaer.json']);
+  respond(200, ['ok' => true, 'data' => $result['doc'], 'sha' => $result['sha']]);
+}
+
+// Koordinator's Afslut revyen: the sheet starts over empty and
+// disconnected (nothing of it is kept). Idempotent.
+function fravaer_reset() {
+  $result = fravaer_write(function ($doc) {
+    return fravaer_default_doc();
+  }, 'Nulstil fravær via Koordinator (Afslut revyen)');
   if (!$result['ok']) respond(502, ['error' => 'github_write_failed', 'file' => 'data/fravaer.json']);
   respond(200, ['ok' => true, 'data' => $result['doc'], 'sha' => $result['sha']]);
 }
@@ -10976,6 +11075,9 @@ function fravaer_clean_row($r, $depth, &$budget) {
 function save_fravaer($payload) {
   $rows = $payload['rows'] ?? null;
   if (!is_array($rows) || count($rows) > 500) respond(400, ['error' => 'invalid_fravaer_shape']);
+  // Closed between Afslut revyen and Start ny revy, so a tab left open
+  // can't write last year's rows back into the emptied sheet.
+  if (manus_current_production_folder() === null) respond(409, ['error' => 'no_production']);
   $ids = [];
   $cleanRows = [];
   $budget = 20000; // rows incl. every nested part
