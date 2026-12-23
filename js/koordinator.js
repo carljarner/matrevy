@@ -432,6 +432,9 @@ function openDeleteArchiveYearConfirm(entry) {
 // guarded-idempotent create, or a plain overwrite of a known target shape,
 // so it's always safe to just fix the problem and re-run the whole sequence
 // rather than needing any rollback logic (see the plan's own note on this).
+// The snapshot is the one overwrite that would hurt: a re-run after Manus
+// was emptied sends empty files, which the server ignores when it already
+// has a snapshot with content (handle_upload).
 //
 // Deliberately does NOT pick a new production folder — it only closes the
 // current one (clears currentProductionFolder back to '', which

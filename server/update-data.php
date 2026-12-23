@@ -986,8 +986,30 @@ function handle_upload($body) {
   if (strlen($raw) > MAX_UPLOAD_BYTES) {
     respond(413, ['error' => 'too_large']);
   }
+  // Afslut revyen takes the snapshot first and empties Manus later, so a
+  // retry after a failed step sends the emptied files. Keep the good
+  // snapshot and answer ok, so the retry carries on with the other steps.
+  if (preg_match(ARCHIVE_SNAPSHOT_RE, $path) && archive_snapshot_count($raw) === 0) {
+    [$status, $current] = github_api('GET', 'contents/' . $path);
+    if ($status === 200 && archive_snapshot_count(base64_decode($current['content'])) > 0) {
+      respond(200, ['ok' => true, 'path' => $path, 'kept' => true]);
+    }
+  }
   put_file($path, $contentBase64, 'Upload ' . $path);
   respond(200, ['ok' => true, 'path' => $path]);
+}
+
+// How many scenes (scenes.json) or names (cast.json) a snapshot holds; 0
+// for an emptied file and for anything unreadable.
+function archive_snapshot_count($raw) {
+  $json = json_decode($raw, true);
+  if (!is_array($json)) return 0;
+  if (is_array($json['cast'] ?? null)) return count($json['cast']);
+  $count = 0;
+  foreach ((is_array($json['acts'] ?? null) ? $json['acts'] : []) as $act) {
+    if (is_array($act['scenes'] ?? null)) $count += count($act['scenes']);
+  }
+  return $count;
 }
 
 function handle_delete($body) {
