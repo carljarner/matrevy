@@ -636,21 +636,6 @@ const KOORD_READY_CONFIRM = {
   },
 };
 
-// What neither Afslut nor Ny Revy changes, so it's still last year's. Plain
-// text on purpose (nothing to tick off is saved). `href` = a SITE_PAGES page;
-// without one it's on this page.
-const KOORD_NEW_REVY_CHECKLIST = [
-  { name: 'Adgangskoder', text: 'skift dem for satyr, revyst og boss på kortet her på siden.' },
-  { name: 'Budget', text: 'opret det nye budget, og vælg det som aktivt, på kortet her på siden.' },
-  { name: 'Masterplan', text: 'opret en plan for det nye år på fanen her på siden.' },
-  { name: 'Forside', href: 'index', text: 'ret bosserne, og slet gamle opslag.' },
-  { name: 'Kalender', href: 'kalender', text: 'tilføj de nye datoer, og ret Revyperiode og Revyugen.' },
-  { name: 'Formularer', href: 'forms', text: 'luk sidste års formularer, og lav de nye. Forbind derefter Fravær og Fællesspisning til dem.' },
-  { name: 'Manus', href: 'manus', text: 'ret Medvirkende, Ordliste og QR-koder på fanen Program. QR-koden til sangene skal pege på den nye revys mappe.' },
-  { name: 'Program', href: 'program', text: 'slet sidste års tekst.' },
-  { name: 'Bandet', href: 'band', text: 'tjek, at "Aktiv mappe" nederst på siden er den nye revy.' },
-];
-
 function renderKoordGuide() {
   const container = document.getElementById('koord-guide-body');
   if (!container) return;
@@ -702,17 +687,11 @@ function renderKoordGuide() {
   // Only once the previous revy is closed (no active production folder).
   container.appendChild(koordGuideButton('Ny Revy', !!folder, () => openStartNewYearModal(folder)));
 
-  container.appendChild(el('h3', 'koord-step-heading', 'Tjekliste efter Ny Revy'));
-  container.appendChild(el('p', null, 'Disse ting følger med fra sidste revy og skal rettes i hånden:'));
-  const list = el('ul', 'koord-guide-list');
-  for (const { name, href, text } of KOORD_NEW_REVY_CHECKLIST) {
-    const item = el('li');
-    const label = el(href ? 'a' : 'strong', null, name);
-    if (href) label.href = sitePageUrl({ href });
-    item.append(label, `: ${text}`);
-    list.appendChild(item);
-  }
-  container.appendChild(list);
+  // In its own box, so a flipped toggle above doesn't disturb an edit in it.
+  const checklist = el('div');
+  checklist.id = 'koord-checklist';
+  container.appendChild(checklist);
+  renderKoordChecklist();
 }
 
 // "<label>: <time>" from a file's Last-Modified (siteFileStatus; on the
@@ -789,6 +768,247 @@ function openReadyConfirmModal(key) {
     }
   });
   actions.appendChild(confirmBtn);
+}
+
+// ── Tjekliste efter Ny Revy ──────────────────────────────────
+// The guide's last section: what neither Afslut nor Ny Revy changes, so it's
+// still last year's. The one part of the guide that is edited on the page
+// (pencil, then the check mark saves everything at once), from the private
+// koord_checklist_read/_save actions. Nothing to tick off is saved.
+// Until it has been saved once, this is the list.
+const KOORD_CHECKLIST_DEFAULT = {
+  intro: 'Disse ting følger med fra sidste revy og skal rettes i hånden:',
+  items: [
+    { id: 'adgangskoder', title: 'Adgangskoder', text: 'skift dem for satyr, revyst og boss på kortet her på siden.' },
+    { id: 'budget', title: 'Budget', text: 'opret det nye budget, og vælg det som aktivt, på kortet her på siden.' },
+    { id: 'masterplan', title: 'Masterplan', text: 'opret en plan for det nye år på fanen her på siden.' },
+    { id: 'forside', title: 'Forside', text: 'ret bosserne, og slet gamle opslag.' },
+    { id: 'kalender', title: 'Kalender', text: 'tilføj de nye datoer, og ret Revyperiode og Revyugen.' },
+    { id: 'formularer', title: 'Formularer', text: 'luk sidste års formularer, og lav de nye. Forbind derefter Fravær og Fællesspisning til dem.' },
+    { id: 'manus', title: 'Manus', text: 'ret Medvirkende, Ordliste og QR-koder på fanen Program. QR-koden til sangene skal pege på den nye revys mappe.' },
+    { id: 'program', title: 'Program', text: 'slet sidste års tekst.' },
+    { id: 'bandet', title: 'Bandet', text: 'tjek, at "Aktiv mappe" nederst på siden er den nye revy.' },
+  ],
+};
+let koordChecklist = null;           // {rev, intro, items: [{id, title, text}]} as last seen saved
+let koordChecklistDraft = null;      // {intro, items} being edited, while in edit mode
+let koordChecklistState = 'loading'; // 'loading' | 'ready' | 'failed'
+let koordChecklistSaving = false;
+let koordChecklistDragItem = null;   // the draft line being dragged by its handle
+
+if (typeof siteRegisterUnsavedCheck === 'function') {
+  siteRegisterUnsavedCheck(() => koordChecklistDraft !== null
+    && !koordSame(koordChecklistDraft, { intro: koordChecklist.intro, items: koordChecklist.items }));
+}
+
+function koordChecklistFromServer(data) {
+  return {
+    rev: data.rev,
+    intro: data.items ? data.intro : KOORD_CHECKLIST_DEFAULT.intro,
+    items: data.items || KOORD_CHECKLIST_DEFAULT.items,
+  };
+}
+
+async function koordLoadChecklist() {
+  // Back on the tab with an unfinished edit: koordChecklist is what the draft
+  // started from, which the merge on save needs.
+  if (koordChecklistDraft) return;
+  koordChecklistState = 'loading';
+  renderKoordChecklist();
+  const result = await koordBudgetApi('koord_checklist_read', {});
+  if (result.ok) koordChecklist = koordChecklistFromServer(result.data);
+  koordChecklistState = result.ok ? 'ready' : 'failed';
+  renderKoordChecklist();
+}
+
+function renderKoordChecklist() {
+  const container = document.getElementById('koord-checklist');
+  if (!container) return;
+  container.textContent = '';
+  const editing = koordChecklistDraft !== null;
+
+  const head = el('div', 'koord-checklist-head');
+  head.appendChild(el('h3', 'koord-step-heading koord-step-heading-first', 'Tjekliste efter Ny Revy'));
+  const toggle = siteEditToggle(editing, () => {
+    if (editing) { koordSaveChecklist(); return; }
+    koordChecklistDraft = { intro: koordChecklist.intro, items: koordChecklist.items.map((item) => ({ ...item })) };
+    renderKoordChecklist();
+  }, { editLabel: 'Rediger', doneLabel: 'Gem og afslut redigering' });
+  toggle.disabled = koordChecklistState !== 'ready' || koordChecklistSaving;
+  head.appendChild(toggle);
+  container.appendChild(head);
+
+  if (koordChecklistState !== 'ready') {
+    container.appendChild(el('p', 'koord-status-value', koordChecklistState === 'loading'
+      ? 'Indlæser…'
+      : 'Kunne ikke hente tjeklisten.'));
+    return;
+  }
+
+  if (!editing) {
+    if (koordChecklist.intro) container.appendChild(el('p', null, koordChecklist.intro));
+    if (!koordChecklist.items.length) {
+      container.appendChild(el('p', 'site-empty', 'Ingen punkter endnu.'));
+      return;
+    }
+    const list = el('ul', 'koord-guide-list');
+    koordChecklist.items.forEach(({ title, text }) => {
+      const item = el('li');
+      if (title) item.appendChild(el('strong', null, title));
+      if (text) item.append(title ? `: ${text}` : text);
+      list.appendChild(item);
+    });
+    container.appendChild(list);
+    return;
+  }
+
+  container.appendChild(koordChecklistTextField(koordChecklistDraft, 'intro', 'Tekst over listen'));
+  koordChecklistDraft.items.forEach((item) => container.appendChild(koordBuildChecklistRow(item)));
+
+  const addRow = el('div', 'koord-checklist-add');
+  const addBtn = koordLokAddPlus('Tilføj punkt', () => koordAddChecklistItem(null));
+  addBtn.disabled = koordChecklistSaving;
+  addRow.appendChild(addBtn);
+  // Drop tail: dropping here moves the dragged line to the end.
+  koordWireDropHighlight(addRow, () => {
+    if (koordChecklistDragItem) koordMoveDraftItem(koordChecklistDraft.items, koordChecklistDragItem, null, renderKoordChecklist);
+  });
+  container.appendChild(addRow);
+
+  // Only possible once the fields are on the page.
+  container.querySelectorAll('textarea').forEach(koordAutoGrow);
+}
+
+// A field that wraps and grows with its text, but holds a single line.
+function koordChecklistTextField(target, key, placeholder) {
+  const field = document.createElement('textarea');
+  field.className = 'site-inline-field koord-checklist-text';
+  field.rows = 1;
+  field.maxLength = 1000;
+  field.value = target[key];
+  field.placeholder = placeholder;
+  field.setAttribute('aria-label', placeholder);
+  field.readOnly = koordChecklistSaving;
+  field.addEventListener('input', () => {
+    // Pasted line breaks.
+    if (/[\r\n]/.test(field.value)) field.value = field.value.replace(/\s*[\r\n]+\s*/g, ' ');
+    target[key] = field.value;
+    koordAutoGrow(field);
+  });
+  field.addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); });
+  return field;
+}
+
+function koordBuildChecklistRow(item) {
+  const row = el('div', 'koord-checklist-row');
+  row.dataset.itemId = item.id;
+
+  // Only the handle is draggable, so the fields keep normal text selection.
+  const handle = el('span', 'boss-manage-drag-handle', '⠿');
+  handle.title = 'Træk for at flytte';
+  handle.draggable = !koordChecklistSaving;
+  handle.addEventListener('dragstart', (e) => {
+    koordChecklistDragItem = item;
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', item.id);
+    const ghost = koordMpGetDragImageEl();
+    ghost.replaceChildren(el('div', 'koord-mp-drag-image-line', item.title.trim() || item.text.trim() || 'Punkt'));
+    e.dataTransfer.setDragImage(ghost, 12, 16);
+  });
+  handle.addEventListener('dragend', () => { koordChecklistDragItem = null; });
+  row.appendChild(handle);
+  koordWireDropHighlight(row, () => {
+    if (koordChecklistDragItem && koordChecklistDragItem !== item) {
+      koordMoveDraftItem(koordChecklistDraft.items, koordChecklistDragItem, item, renderKoordChecklist);
+    }
+  });
+
+  const title = document.createElement('input');
+  title.type = 'text';
+  title.className = 'site-inline-field koord-checklist-title';
+  title.value = item.title;
+  title.maxLength = 200;
+  title.placeholder = 'Titel';
+  title.setAttribute('aria-label', 'Titel');
+  title.readOnly = koordChecklistSaving;
+  title.addEventListener('input', () => { item.title = title.value; });
+  row.appendChild(title);
+
+  const text = koordChecklistTextField(item, 'text', 'Beskrivelse');
+  // Enter goes on to a new line below, like in a checklist note.
+  text.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.isComposing && !koordChecklistSaving) koordAddChecklistItem(item);
+  });
+  row.appendChild(text);
+
+  const remove = koordLokRemoveBtn('Fjern punkt', () => {
+    const drop = () => {
+      koordChecklistDraft.items = koordChecklistDraft.items.filter((other) => other !== item);
+      renderKoordChecklist();
+    };
+    if (item.title.trim() || item.text.trim()) {
+      koordMpDeleteConfirm(`Fjern "${item.title.trim() || 'punktet'}"?`, 'Punktet fjernes, når du gemmer med fluebenet.', drop);
+    } else {
+      drop();
+    }
+  });
+  remove.setAttribute('aria-label', 'Fjern punkt');
+  remove.disabled = koordChecklistSaving;
+  row.appendChild(remove);
+  return row;
+}
+
+// Adds an empty line below `after` (or last) and puts the cursor in it.
+function koordAddChecklistItem(after) {
+  const { items } = koordChecklistDraft;
+  const item = { id: koordLoginNewId(), title: '', text: '' };
+  items.splice(after ? items.indexOf(after) + 1 : items.length, 0, item);
+  renderKoordChecklist();
+  document.querySelector(`#koord-checklist [data-item-id="${item.id}"] .koord-checklist-title`)?.focus();
+}
+
+// Saves the whole list, with the rev it was built on. If someone else saved
+// in the meantime (409 stale), theirs is merged in line by line, like the
+// documents above. A line emptied of all text is removed.
+async function koordSaveChecklist() {
+  let mine = {
+    intro: koordChecklistDraft.intro.trim(),
+    items: koordChecklistDraft.items
+      .map(({ id, title, text }) => ({ id, title: title.trim(), text: text.trim() }))
+      .filter((item) => item.title || item.text),
+  };
+  let base = koordChecklist;
+  if (koordSame(mine, { intro: base.intro, items: base.items })) {
+    koordChecklistDraft = null;
+    renderKoordChecklist();
+    return;
+  }
+  koordChecklistSaving = true;
+  renderKoordChecklist();
+  const ctx = { tookTheirs: false, conflicts: 0 };
+  let result;
+  for (let attempt = 1; ; attempt++) {
+    result = await koordBudgetApi('koord_checklist_save', { ...mine, rev: base.rev });
+    if (result.ok || result.error !== 'stale' || attempt >= KOORD_MERGE_ATTEMPTS) break;
+    const read = await koordBudgetApi('koord_checklist_read', {});
+    if (!read.ok) { result = read; break; }
+    const theirs = koordChecklistFromServer(read.data);
+    mine = {
+      intro: koordMergeValue(base.intro, mine.intro, theirs.intro, ctx),
+      items: koordMergeList(base.items, mine.items, theirs.items, ctx),
+    };
+    base = theirs;
+  }
+  koordChecklistSaving = false;
+  if (result.ok) {
+    koordChecklist = koordChecklistFromServer(result.data);
+    koordChecklistDraft = null;
+    if (ctx.conflicts || ctx.tookTheirs) koordMergeToast('Tjeklisten er', ctx);
+    else siteShowToast('Gemt');
+  } else if (result.message) {
+    siteShowToast(result.message);
+  }
+  renderKoordChecklist();
 }
 
 // ── Modals ────────────────────────────────────────────────────
@@ -4092,6 +4312,7 @@ function renderArkiveringCard(container) {
 
   container.appendChild(layout);
   renderKoordGuide();
+  koordLoadChecklist();
   renderArkivSection();
   renderKoordManusSection();
   koordLoadBudgetYears();

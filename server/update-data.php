@@ -717,6 +717,9 @@ $KOORD_ACTIONS = [
   // Adgangskoder: the satyr/revyst/boss passwords (admin stays Coolify-only).
   'koord_passwords_read' => 'admin', // {satyr, revyst, boss, source, updatedAt}
   'koord_passwords_save' => 'admin', // {adminPassword, satyr, revyst, boss}; '' = Coolify's value
+  // Arkivering's "Tjekliste efter Ny Revy".
+  'koord_checklist_read' => 'admin', // {rev, intro, items: [{id, title, text}]}, items null = never saved
+  'koord_checklist_save' => 'admin', // full replace, {rev, intro, items}; another rev → 409 stale
 ];
 if (isset($KOORD_ACTIONS[$action])) {
   if ($LEVEL_RANK[$level] < $LEVEL_RANK[$KOORD_ACTIONS[$action]]) {
@@ -730,6 +733,8 @@ if (isset($KOORD_ACTIONS[$action])) {
   if ($action === 'koord_notes_archive') koord_notes_archive($body);
   if ($action === 'koord_passwords_read') koord_passwords_read();
   if ($action === 'koord_passwords_save') koord_passwords_save($body);
+  if ($action === 'koord_checklist_read') koord_checklist_read();
+  if ($action === 'koord_checklist_save') koord_checklist_save($body);
   koord_notes_move($body);
 }
 
@@ -7358,6 +7363,57 @@ function koord_passwords_save($body) {
   }
   flock($lock, LOCK_UN);
   respond(200, koord_passwords_reply($doc));
+}
+
+// ── Koordinator checklist (KOORD_DATA_DIR/checklist.json) ──
+// {rev, intro, items: [{id, title, text}], updatedAt}: Arkivering's
+// "Tjekliste efter Ny Revy", the text above the list and its lines in order.
+// Nothing saved yet reads as items null, and the page shows its own default
+// (KOORD_CHECKLIST_DEFAULT in koordinator.js). `rev` counts the saves, so one
+// built on an older version is refused and the page merges.
+
+function koord_checklist_reply($doc) {
+  return [
+    'ok' => true,
+    'rev' => (int) ($doc['rev'] ?? 0),
+    'intro' => $doc['intro'] ?? '',
+    'items' => $doc['items'] ?? null,
+  ];
+}
+
+function koord_checklist_read() {
+  respond(200, koord_checklist_reply(json_store_load(koord_dir() . '/checklist.json', [])));
+}
+
+function koord_checklist_save($body) {
+  $rev = $body['rev'] ?? null;
+  $intro = $body['intro'] ?? null;
+  $items = $body['items'] ?? null;
+  if (!is_int($rev) || !koord_note_line($intro, 1000)
+      || !is_array($items) || !array_is_list($items) || count($items) > 100) {
+    respond(400, ['error' => 'invalid_shape']);
+  }
+  $clean = [];
+  $seen = [];
+  foreach ($items as $item) {
+    $id = is_array($item) ? ($item['id'] ?? null) : null;
+    if (!is_string($id) || !preg_match('/^[a-z0-9]{1,40}$/', $id) || isset($seen[$id])
+        || !koord_note_line($item['title'] ?? null, 200) || !koord_note_line($item['text'] ?? null, 1000)) {
+      respond(400, ['error' => 'invalid_shape']);
+    }
+    $seen[$id] = true;
+    $clean[] = ['id' => $id, 'title' => $item['title'], 'text' => $item['text']];
+  }
+  $dir = koord_dir();
+  if (!is_dir($dir) && !@mkdir($dir, 0770, true) && !is_dir($dir)) {
+    respond(500, ['error' => 'koord_storage_unavailable']);
+  }
+  $doc = json_store_mutate($dir . '/checklist.json', [], function ($doc) use ($rev, $intro, $clean) {
+    $live = (int) ($doc['rev'] ?? 0);
+    if ($live !== $rev) respond(409, ['error' => 'stale']);
+    return ['rev' => $live + 1, 'intro' => $intro, 'items' => $clean];
+  }, 'koord_storage_unavailable', true, 0660);
+  respond(200, koord_checklist_reply($doc));
 }
 
 // ── Koordinator notes (KOORD_DATA_DIR/notes.json) ──

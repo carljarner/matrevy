@@ -236,6 +236,8 @@ async function fillWithContent(dir, server) {
       await call('koord_logins_save', { title: 'Konti', accounts: [{ id: 'a1', title: 'Test', email: 'test', password: 'test', phone: '' }] });
       await call('koord_notes_upsert', { note: { column: 'tjekliste', kind: 'list', title: 'Liste', text: '',
         items: [{ id: 'aaaaaaaaaaaa', text: 'Punkt', done: false }], color: '' } });
+      const { rev } = await call('koord_checklist_read');
+      await call('koord_checklist_save', { rev, intro: 'Test:', items: [{ id: 'a1', title: 'Budget', text: 'Test' }] });
     },
     async program() {
       const { sha } = await call('programkladde_read', {}, 'revyst');
