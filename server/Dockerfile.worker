@@ -1,17 +1,43 @@
-# Worker container: reruns scripts/embed-scenes.js and scripts/generate-pdfs.js
-# when update-data.php asks for it (server/worker.sh). Build context is the
-# repo root. Same TeX image as the old generate-pdfs.yml Action. The mirror
-# container (server/mirror.sh) is built from this file too, with its own
-# command, so the two share every layer on the small root disk.
-FROM texlive/texlive:latest-medium
-RUN apt-get update && apt-get install -y --no-install-recommends nodejs npm git openssh-client rsync \
- && rm -rf /var/lib/apt/lists/*
+# The worker and mirror containers (`target` in docker-compose.yml). Build
+# context is the repo root.
+#
+# The versions are locked, so an update can't change or break the PDFs in the
+# middle of a revy. Moving to newer ones: README.md → "New versions of PHP,
+# TeX Live and Node".
+# - Node: 24 on Debian 13 (trixie). Security fixes still arrive when the
+#   image is rebuilt.
+# - TeX Live: one exact weekly build. It runs on Debian's testing release,
+#   which changes every day, so nothing may be installed in it with apt-get:
+#   Node is copied in instead.
+FROM node:24-trixie-slim AS node
 WORKDIR /app
+
+# ── Mirror ───────────────────────────────────────────────────
+# Copies archive/ to GitHub (server/mirror.sh). It needs Node for its config
+# read and redact_tex, but no LaTeX.
+FROM node AS mirror
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git openssh-client rsync \
+ && rm -rf /var/lib/apt/lists/*
+COPY server/mirror.sh ./
+ENV HOME=/tmp LANG=C.UTF-8
+CMD ["bash", "/app/mirror.sh"]
+
+# ── The scripts' npm packages ────────────────────────────────
+FROM node AS packages
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
+
+# ── Worker ───────────────────────────────────────────────────
+# Reruns scripts/embed-scenes.js and scripts/generate-pdfs.js when
+# update-data.php asks for it (server/worker.sh). From TeX Live's own
+# registry, because Docker Hub only has the newest build.
+FROM registry.gitlab.com/islandoftex/images/texlive:TL2026-2026-12-20-medium AS worker
+WORKDIR /app
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=packages /app/node_modules ./node_modules
 COPY scripts ./scripts
 COPY manus ./manus
-COPY server/worker.sh server/mirror.sh ./
+COPY server/worker.sh ./
 # The scripts resolve every path relative to the repo root (/app); point the
 # data folders and the generated outputs at the shared disk.
 RUN ln -s /data/site/data data \

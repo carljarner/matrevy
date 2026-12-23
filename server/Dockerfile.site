@@ -1,7 +1,11 @@
 # Web container: serves the whole site plus update-data.php. Build context
 # is the repo root; .dockerignore keeps the data folders out, since those
 # live on the shared disk (/data/site) instead.
-FROM php:8.3-apache
+#
+# PHP 8.3 on Debian 13 (trixie): a new PHP or Debian version never arrives by
+# itself, but their security fixes do, whenever the image is rebuilt. Moving
+# to a newer one: README.md → "New versions of PHP, TeX Live and Node".
+FROM php:8.3-apache-trixie
 RUN a2enmod headers rewrite
 COPY server/php.ini /usr/local/etc/php/conf.d/matrevy.ini
 # zz- so it loads after Debian's own security.conf, which would otherwise

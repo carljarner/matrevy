@@ -43,6 +43,7 @@ services:
     build:
       context: .
       dockerfile: server/Dockerfile.worker
+      target: worker
     volumes:
       - /srv/matrevy/data/site:/data/site
     # worker.sh touches the heartbeat every loop pass (every 2 s when idle);
@@ -60,7 +61,7 @@ services:
     build:
       context: .
       dockerfile: server/Dockerfile.worker
-    command: ["bash", "/app/mirror.sh"]
+      target: mirror
     user: "33:33"
     environment:
       # Base64 of a deploy key with write access; leave empty to turn the

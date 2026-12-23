@@ -48,7 +48,7 @@ There are four levels: public, revyst, boss and admin. Each level beyond public 
 │   ├── update-data.php  The write API (login, saves, uploads, Budget/Forms/Fællesspisning)
 │   ├── Dockerfile.site  Web container (Apache + PHP, serves the site and the API)
 │   ├── Dockerfile.worker, worker.sh   Worker container (reruns the two scripts on demand)
-│   ├── mirror.sh        Mirror container (pushes archive/ to GitHub; same image as the worker)
+│   ├── mirror.sh        Mirror container (pushes archive/ to GitHub; built from Dockerfile.worker too)
 │   ├── apache-site.conf, apache-matrevy.conf, php.ini
 │   └── config.docker.php   Reads passwords and paths from environment variables
 ├── docker-compose.yml   The three containers, as deployed by Coolify
@@ -142,6 +142,25 @@ Most upkeep is automatic: Ubuntu installs security updates, Coolify updates itse
 | Monthly | Reboot if updates need it | `ssh web-1 cat /var/run/reboot-required`, then `reboot` at a quiet hour |
 | Quarterly | Practise a restore | See below |
 | Each new revy season | Change the passwords | Satyr/revyst/boss: Koordinator → Arkivering → Adgangskoder. Admin: Coolify environment variable, then Redeploy |
+| Every summer | Move to newer PHP, TeX Live and Node | See "New versions of PHP, TeX Live and Node" below |
+
+### New versions of PHP, TeX Live and Node
+
+The versions are locked, so an update never surprises you in the middle of a revy. Each is one `FROM` line:
+
+| What | File | Locked to | Gets by itself | Move on before |
+| --- | --- | --- | --- | --- |
+| PHP | `server/Dockerfile.site` | `php:8.3-apache-trixie` (PHP 8.3, Debian 13) | Security fixes, when a deploy rebuilds it | End of 2027, when PHP 8.3 stops getting fixes |
+| TeX Live | `server/Dockerfile.worker` | `TL2026-2026-12-20-medium` (one exact weekly build) | Nothing | No deadline |
+| Node | `server/Dockerfile.worker` | `node:24-trixie-slim` (Node 24, Debian 13) | Security fixes, when a deploy rebuilds it | April 2028, when Node 24 stops getting fixes |
+
+To move on, in the quiet months and one at a time:
+
+1. Change the version in the `FROM` line. TeX Live's weekly builds are listed at [gitlab.com/islandoftex/images/texlive](https://gitlab.com/islandoftex/images/texlive/container_registry/573747); pick one ending in `-medium`. A new TeX Live year comes out each March.
+2. Check that the server has at least 5 GB free (`ssh web-1 df -h /`), because the old version stays on the disk next to the new one until Docker's cleanup.
+3. Push, and wait until the site is up again.
+4. PHP: click through the site and look for `PHP Warning` or `PHP Deprecated` in the `web` logs in Coolify. TeX Live and Node: click "Generér PDF'er" on Manus and read through the PDFs.
+5. If something is wrong, put the old version back and push again.
 
 ### Videoer volume
 
@@ -202,7 +221,7 @@ If a page says "En af sidens datafiler kan ikke læses", one of the private JSON
 | `{"error":"missing_config", ...}` | An environment variable isn't set | Add it in Coolify and Redeploy |
 | `Permission denied` under `/data` | Wrong owner on the host folder | `chown -R 33:33 /srv/matrevy/data` (Apache and the worker run as user 33) |
 | Saved data doesn't show up | Worker stopped or failing | `worker` logs in Coolify; a lingering `/srv/matrevy/data/site/.embed-requested` means the worker isn't running |
-| "Generér PDF'er" fails | No scenes in the production yet, or a LaTeX package missing from the medium TeX image | Worker log. For a missing package, change `Dockerfile.worker` to `texlive/texlive:latest`. |
+| "Generér PDF'er" fails | No scenes in the production yet, or a LaTeX package missing from the medium TeX image | Worker log. For a missing package, change `-medium` to `-full` in `server/Dockerfile.worker`'s TeX Live version (several GB more, so check the disk first). |
 | Archive not updating on GitHub | No or wrong deploy key, or a push failed | `mirror` logs (`archive sync: …`). Check `ARCHIVE_SYNC_DEPLOY_KEY` in Coolify and that the deploy key has write access |
 | Disk filling up | Old Docker images | Coolify **Settings → Docker cleanup**, or `docker system prune -af` |
 | "Der er prøvet for mange forkerte adgangskoder fra dit netværk" | 30 different wrong passwords came from that network within 10 minutes | Wait 10 minutes, use another network (e.g. mobile data), or restart `web` in Coolify |
