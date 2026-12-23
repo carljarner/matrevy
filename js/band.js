@@ -1339,7 +1339,10 @@ function bandBuildInstrumentsCard() {
   tbody.appendChild(tail);
 
   bandState.instruments.forEach(addRow);
-  card.appendChild(table);
+  // Three columns don't fit a small phone; the wrap scrolls, not the page.
+  const wrap = el('div', 'band-table-wrap');
+  wrap.appendChild(table);
+  card.appendChild(wrap);
   if (!editable) return card;
 
   const addBtn = bandAddPlusBtn('Tilføj bandmedlem');
