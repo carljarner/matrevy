@@ -223,6 +223,6 @@ If a page says "En af sidens datafiler kan ikke læses", one of the private JSON
 | Saved data doesn't show up | Worker stopped or failing | `worker` logs in Coolify; a lingering `/srv/matrevy/data/site/.embed-requested` means the worker isn't running |
 | "Generér PDF'er" fails | No scenes in the production yet, or a LaTeX package missing from the medium TeX image | Worker log. For a missing package, change `-medium` to `-full` in `server/Dockerfile.worker`'s TeX Live version (several GB more, so check the disk first). |
 | Archive not updating on GitHub | No or wrong deploy key, or a push failed | `mirror` logs (`archive sync: …`). Check `ARCHIVE_SYNC_DEPLOY_KEY` in Coolify and that the deploy key has write access |
-| Disk filling up | Old Docker images | Coolify **Settings → Docker cleanup**, or `docker system prune -af` |
+| Disk filling up | Old Docker images | Coolify removes them each night when the disk is over 70% full. To do it now: **Servers → localhost → Docker Cleanup → Run cleanup**, or `docker system prune -af` |
 | "Der er prøvet for mange forkerte adgangskoder fra dit netværk" | 30 different wrong passwords came from that network within 10 minutes | Wait 10 minutes, use another network (e.g. mobile data), or restart `web` in Coolify |
 | Locked out of SSH | Key lost or config mistake | Hetzner Console → server → **Console** gives a browser terminal |
