@@ -28,6 +28,12 @@ if ($path === '/' || (preg_match('#^/([a-z-]+)$#', $path, $m) && is_file("$root/
     readfile($file);
     return true;
 }
+// Private data files, only readable through resource_read.
+if (preg_match('#^/+data/+(posts|masterplan|fravaer)\.json#', rawurldecode($path))) {
+    http_response_code(403);
+    echo "403 Forbidden\n";
+    return true;
+}
 // The built-in server would answer an unknown path with index.html.
 if (!is_file($root . $path) && !is_dir($root . $path)) {
     http_response_code(404);

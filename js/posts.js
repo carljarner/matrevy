@@ -1,7 +1,8 @@
 /* =========================================================
    Matematikrevyen – Facebook-style post feed on Forside
-   Renders POSTS_DATA (embedded from data/posts.json) as a single
-   scrolling feed (revyst+ can create; boss/admin edit/delete/pin).
+   Renders the posts (data/posts.json, read with the login on page
+   load, see loadPosts) as a single scrolling feed (revyst+ can create;
+   boss/admin edit/delete/pin).
    Pinning is a SORT KEY, not a separate column: getEffectivePosts()
    is sorted pinned-first then date-desc, and boss/admin flip a post's
    `pinned` flag via a pin-icon button on each card (togglePinned, not
@@ -19,9 +20,9 @@
    The feed only shows posts from the last POSTS_INITIAL_MONTHS months by
    default (pinned posts are exempt — they always show); "Indlæs en måned
    mere" at the bottom widens the window by one calendar month and
-   re-renders. Since every post is already in memory (POSTS_DATA/
-   postsOverride), this is a date-cutoff filter, not count-based pagination
-   — there's no server round-trip involved.
+   re-renders. Since every post is already in memory (postsList), this
+   is a date-cutoff filter, not count-based pagination — there's no
+   server round-trip involved.
 
    Unlike calendar.js/archive.js's siteSaveResource-only flow, creating a
    post (or a comment) needs an ANY-level authenticated call (revyst
@@ -43,14 +44,62 @@ const POSTS_INITIAL_MONTHS = 6;
 // 6-month default on a fresh page load, not on every re-render.
 let postsMonthsBack = POSTS_INITIAL_MONTHS;
 
-// ── Data (with a localStorage-backed shadow after a create/save) ──
-// Same idea as calendar.js/archive.js: the embed regeneration takes ~1-2
-// min, so a successful create/save shows immediately, and survives a
-// refresh during that window too (see site-utils.js's siteSaveOverride).
-let postsOverride = siteLoadOverride('posts');
+// ── Data ─────────────────────────────────────────────────────
+// Posts aren't public, so unlike the other pages' data they aren't embedded
+// in a js/*-data.js file: they're read with the login (resource_read) on page
+// load, and again when the tab comes back after a while (nothing for the
+// stale-page banner to watch here). null = not loaded yet. A save puts the
+// saved list here, so the change shows at once.
+const POSTS_REFRESH_MS = 60 * 1000;
+let postsList = null;
+let postsLoadError = '';
+let postsLoadedAt = 0;
 
 function getEffectivePosts() {
-  return postsOverride || POSTS_DATA;
+  return postsList || [];
+}
+
+async function loadPosts() {
+  const before = postsList;
+  postsLoadError = '';
+  if (!before) renderPosts();
+  const result = siteIsFileProtocol()
+    ? { ok: false, message: 'Opslag kan kun ses på matematikrevy.dk.' }
+    : await postsApi('resource_read', { resource: 'posts' });
+  if (postsList !== before) return; // saved meanwhile, and that list is newer
+  if (result.ok) {
+    const doc = result.data.data;
+    const next = doc && Array.isArray(doc.posts) ? doc.posts : [];
+    postsLoadedAt = Date.now();
+    if (before && JSON.stringify(before) === JSON.stringify(next)) return;
+    postsList = next;
+  } else if (before) {
+    return; // a failed refresh keeps what's shown
+  } else {
+    postsLoadError = result.message || 'Opslagene kunne ikke hentes.';
+  }
+  renderPosts();
+}
+
+// Shown in the feed's place until the posts are there.
+function renderPostsLoadStatus() {
+  const list = document.getElementById('posts-list');
+  if (!list) return;
+  list.textContent = '';
+  const text = document.createElement('p');
+  text.className = 'site-muted';
+  text.textContent = postsLoadError || 'Henter opslag…';
+  const box = document.createElement('div'); // the list stretches its children
+  box.appendChild(text);
+  list.appendChild(box);
+  if (postsLoadError && !siteIsFileProtocol()) {
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.className = 'btn-small';
+    retry.textContent = 'Prøv igen';
+    retry.addEventListener('click', loadPosts);
+    box.appendChild(retry);
+  }
 }
 
 // A handful of live posts predate the title/image/comments fields (created
@@ -215,22 +264,19 @@ function postsPinIcon(filled) {
 // if the save actually fails. No modal error slot to show a failure in, so
 // alert() is the fallback, same as archive.js's deleteYear.
 async function togglePinned(post) {
-  const previousOverride = postsOverride;
+  const previousList = postsList;
   const pinned = !post.pinned;
   const setPinned = (list) => list.map(p => (p.id === post.id ? { ...p, pinned } : p));
   siteShowToast(post.pinned ? 'Opslag er ikke længere fastgjort' : 'Opslag er fastgjort');
-  postsOverride = setPinned(getEffectivePosts());
-  siteSaveOverride('posts', postsOverride);
+  postsList = setPinned(getEffectivePosts());
   renderPosts();
   const result = await siteSaveListResource('posts', 'posts', (live) =>
     (live.some(p => p.id === post.id) ? setPinned(live) : POSTS_GONE));
   if (result.ok) {
-    postsOverride = result.list;
-    siteSaveOverride('posts', result.list);
+    postsList = result.list;
     renderPosts();
   } else {
-    postsOverride = previousOverride;
-    siteSaveOverride('posts', previousOverride);
+    postsList = previousList;
     renderPosts();
     if (result.message) alert(result.message);
   }
@@ -800,6 +846,10 @@ function renderPostFeed(posts, listId, adminId, canCreate, emptyMessage, hasMore
 }
 
 function renderPosts() {
+  if (siteHasLevel('revyst') && !postsList) {
+    renderPostsLoadStatus();
+    return;
+  }
   // Public (not-logged-in) visitors see an empty board — posts are for
   // logged-in revyster and up, not anonymous readers.
   const all = siteHasLevel('revyst') ? getEffectivePosts().slice() : [];
@@ -986,8 +1036,7 @@ async function postComment(post, author, text) {
     const next = getEffectivePosts().map(p =>
       p.id === post.id ? { ...p, comments: (p.comments || []).concat([localComment]) } : p
     );
-    postsOverride = next;
-    siteSaveOverride('posts', next);
+    postsList = next;
     renderPosts();
   }
   return result;
@@ -1051,8 +1100,7 @@ function deleteComment(post, comment, closeDetailModal) {
 async function savePosts(update) {
   const result = await siteSaveListResource('posts', 'posts', update);
   if (result.ok) {
-    postsOverride = result.list;
-    siteSaveOverride('posts', result.list);
+    postsList = result.list;
     renderPosts();
   }
   return result;
@@ -1134,8 +1182,7 @@ function openPostCreateModal() {
         image: result.data.image || '',
         comments: [],
       };
-      postsOverride = getEffectivePosts().concat([localPost]);
-      siteSaveOverride('posts', postsOverride);
+      postsList = getEffectivePosts().concat([localPost]);
       renderPosts();
       close();
     } else {
@@ -1270,4 +1317,10 @@ function deletePost(post, onDeleted) {
 }
 
 // ── Init ─────────────────────────────────────────────────────
-document.addEventListener('DOMContentLoaded', renderPosts);
+document.addEventListener('DOMContentLoaded', () => {
+  if (!siteHasLevel('revyst')) { renderPosts(); return; }
+  loadPosts();
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && Date.now() - postsLoadedAt > POSTS_REFRESH_MS) loadPosts();
+  });
+});

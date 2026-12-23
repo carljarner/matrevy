@@ -420,7 +420,7 @@ function siteDraftBackup(name, { maxAgeMs = 14 * 24 * 60 * 60 * 1000 } = {}) {
 }
 
 // ── Override persistence (survive a refresh during the few-second embed regen) ──
-// A save sets a page's in-memory shadow (postsOverride/calendarOverride/
+// A save sets a page's in-memory shadow (calendarOverride/
 // archiveOverride) so the saving tab sees its own change immediately,
 // without waiting for the server's worker to regenerate the embedded data
 // file (a few seconds after the save). These two helpers back that shadow with

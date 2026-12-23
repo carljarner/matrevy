@@ -68,7 +68,7 @@ Data lives on the server's disk under `/srv/matrevy/data`:
 
 | Folder | Contents | Web-served? |
 | --- | --- | --- |
-| `site/data`, `site/archive`, `site/posts`, `site/wiki` | Public site data (JSON, PDFs, images) | Yes |
+| `site/data`, `site/archive`, `site/posts`, `site/wiki` | Public site data (JSON, PDFs, images) | Yes, except `posts.json`, `masterplan.json` and `fravaer.json`, which need a login |
 | `site/generated` | `js/*-data.js` and `calendar.ics`, written by the worker | Yes |
 | `budget`, `forms`, `faellesspisning` | Private data (names, phone numbers, receipts) | **Never** |
 

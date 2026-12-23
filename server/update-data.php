@@ -735,6 +735,9 @@ if ($action === 'manuscripts_sync_selection') {
   manuscripts_sync_selection($body);
 }
 
+// Read one shared resource (its own level per resource, see the function).
+if ($action === 'resource_read') resource_read($body, $level, $LEVEL_RANK);
+
 // Manus's merge-before-save read, its save-free PDF trigger, the custom
 // Aktoversigt job + its status poll, removing one
 // pool record ("Fjern"), setting pool submissions' durations, Stjerneark's per-click save and the Program tab's
@@ -742,14 +745,13 @@ if ($action === 'manuscripts_sync_selection') {
 // (manus_set_sangboss) — boss-level like the `manus`/`manuscripts`
 // resources. Single-purpose actions rather than full-array saves, so a tab
 // with stale data can't overwrite anything through them.
-if (in_array($action, ['manus_read', 'manus_regenerate_pdfs', 'manus_pdf_status', 'manus_custom_aktoversigt', 'manus_custom_aktoversigt_status', 'manuscripts_remove', 'manuscripts_set_durations', 'manus_set_stars', 'manus_set_cast', 'manus_set_sangboss', 'program_read', 'resource_read'], true)) {
+if (in_array($action, ['manus_read', 'manus_regenerate_pdfs', 'manus_pdf_status', 'manus_custom_aktoversigt', 'manus_custom_aktoversigt_status', 'manuscripts_remove', 'manuscripts_set_durations', 'manus_set_stars', 'manus_set_cast', 'manus_set_sangboss', 'program_read'], true)) {
   if ($LEVEL_RANK[$level] < $LEVEL_RANK['boss']) {
     respond(403, ['error' => 'insufficient_level']);
   }
   if ($action === 'manus_read') manus_read();
   else if ($action === 'manus_custom_aktoversigt') manus_custom_aktoversigt($body);
   else if ($action === 'manus_custom_aktoversigt_status') manus_custom_aktoversigt_status($body);
-  else if ($action === 'resource_read') resource_read($body);
   else if ($action === 'manus_regenerate_pdfs') manus_regenerate_pdfs();
   else if ($action === 'manus_pdf_status') manus_pdf_status();
   else if ($action === 'manus_set_stars') manus_set_stars($body);
@@ -9554,7 +9556,6 @@ function manus_slugify($title) {
 function manus_existing_slugs($submissions) {
   $slugs = [];
   foreach ($submissions as $s) {
-    if (($s['type'] ?? null) !== $type) continue;
     $pdf = $s['pdfPath'] ?? '';
     if (is_string($pdf) && preg_match('#([^/]+)\.pdf$#', $pdf, $m)) {
       $slugs[mb_strtolower($m[1])] = true;
@@ -9571,7 +9572,7 @@ function manus_unique_slug($title, $submissions) {
   $key = mb_strtolower($base);
   if (!isset($taken[$key])) return $base;
   $n = 2;
-  while (isset($taken[$base . '_' . $n])) $n++;
+  while (isset($taken[$key . '_' . $n])) $n++;
   return $base . '_' . $n;
 }
 
@@ -10443,10 +10444,12 @@ function save_program($payload) {
 // The live file + sha behind a full-array resource, for a client that
 // applies its change to the live data and saves with that sha as baseSha:
 // siteSaveListResource() (Kalender, Posts, Wiki) and Koordinator's
-// Masterplan/Lokalebooking merge. A fixed map, never a client-chosen path;
-// all public site data, so boss-level is enough to read it. A missing file
-// (lokaler.json before its first save) answers data: null, sha: null.
-function resource_read($body) {
+// Masterplan/Lokalebooking merge. A fixed map, never a client-chosen path.
+// This is also the only way to read posts, masterplan and fravaer at all:
+// Apache refuses their files (apache-site.conf) and they aren't embedded, so
+// the level here is what protects them. A missing file (lokaler.json before
+// its first save) answers data: null, sha: null.
+function resource_read($body, $level, $levelRank) {
   $files = [
     'calendar' => 'data/calendar.json', 'posts' => 'data/posts.json', 'wiki' => 'data/wiki.json',
     'masterplan' => 'data/masterplan.json', 'lokaler' => 'data/lokaler.json',
@@ -10454,6 +10457,10 @@ function resource_read($body) {
   ];
   $resource = $body['resource'] ?? '';
   if (!is_string($resource) || !isset($files[$resource])) respond(400, ['error' => 'unknown_resource']);
+  // Every revyst sees the posts on Forside; the rest is for boss and up.
+  if ($levelRank[$level] < $levelRank[$resource === 'posts' ? 'revyst' : 'boss']) {
+    respond(403, ['error' => 'insufficient_level']);
+  }
   [$status, $current] = github_api('GET', 'contents/' . $files[$resource]);
   if ($status === 404) respond(200, ['ok' => true, 'data' => null, 'sha' => null]);
   if ($status !== 200) {
@@ -10851,7 +10858,8 @@ function save_lokaler($payload) {
 //                         dayFields: {fieldId: YYYY-MM-DD}, importedIds: [responseId]}}
 // Rows are people, cells free text ("14:00 - 16:00") keyed by date, like
 // Lokalebooking's bookings; the day columns come from Kalender client-side.
-// Public (Øveplan embeds it as FRAVAER_DATA, matching `name` to the cast).
+// Never public: read with resource_read at boss level (Koordinator, and
+// Øveplan's Fravær button, which matches `name` to the cast).
 // A connected form's answers are imported once each (importedIds): the
 // typed name (kept as sources[].name) is matched to the cast roster, and a
 // person's later answers merge into their existing row, never touching it

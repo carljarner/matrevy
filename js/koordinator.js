@@ -524,7 +524,7 @@ async function koordCloseYear({ closingFolder, closingName, closingYear }, onPro
   const fraRes = await koordBudgetApi('fravaer_reset', {});
   if (!fraRes.ok) throw new Error(fraRes.message || 'Kunne ikke nulstille Fravær.');
   koordFraConnection = null;
-  koordFraSetOverride([]);
+  koordFraSetDoc([]);
   fravaerDraft = null;
 
   onProgress('Nulstiller scener og rollebesætning...');
@@ -1044,6 +1044,31 @@ function koordMergeToast(what, ctx) {
   else if (ctx.tookTheirs) siteShowToast(`${what} gemt med ændringer fra en anden`);
 }
 
+// ── Masterplan and Fravær are read with the login ─────────────
+// Neither is public, so they aren't embedded like the page's other data:
+// each card reads its document (resource_read) the first time it's shown,
+// with this in its place until then. `onLoaded(data)` stores the document;
+// the card is then rebuilt by `rebuild()` if it's still on the page.
+async function koordLoadDocInto(mount, resource, onLoaded, rebuild) {
+  mount.textContent = '';
+  const text = el('p', 'koord-lok-empty', 'Henter...');
+  mount.appendChild(text);
+  const read = siteIsFileProtocol()
+    ? { ok: false, message: 'Kan kun hentes på matematikrevy.dk.' }
+    : await siteReadResource(resource);
+  if (read.ok) {
+    onLoaded(read.data);
+    if (mount.isConnected) rebuild();
+    return;
+  }
+  text.textContent = read.message || 'Kunne ikke hentes.';
+  if (siteIsFileProtocol()) return;
+  const retry = el('button', 'btn-small', 'Prøv igen');
+  retry.type = 'button';
+  retry.addEventListener('click', () => koordLoadDocInto(mount, resource, onLoaded, rebuild));
+  mount.appendChild(retry);
+}
+
 // ── Masterplan (a checklist grid replacing an externally-maintained
 // spreadsheet of recurring production to-dos, grouped into 5 fixed
 // phase-tabs — Blok 4 / August / Blok 1 / Revyen / Efter revyen). Tab
@@ -1057,12 +1082,9 @@ function koordMergeToast(what, ctx) {
 // straight into a local draft of the *currently viewed plan only*, and
 // koordMpAutosave re-saves the whole plans array with that one entry
 // replaced about a second after the last change. ──────
-let koordMasterplanOverride = siteLoadOverride('masterplan');
-function getEffectiveMasterplanDoc() {
-  return koordMasterplanOverride || MASTERPLAN_DATA;
-}
+let koordMasterplanDoc = null; // null = not read yet
 function getMasterplanPlans() {
-  return getEffectiveMasterplanDoc().plans || [];
+  return (koordMasterplanDoc && koordMasterplanDoc.plans) || [];
 }
 function sortedMasterplanPlans() {
   return getMasterplanPlans().slice().sort((a, b) => b.year - a.year || b.label.localeCompare(a.label, 'da'));
@@ -1524,8 +1546,7 @@ async function koordMpSaveNow() {
   if (!result.ok) return result;
   const plans = result.payload.plans;
   const merged = plans.find((p) => p.id === mine.id);
-  koordMasterplanOverride = { plans };
-  siteSaveOverride('masterplan', koordMasterplanOverride);
+  koordMasterplanDoc = { plans };
   masterplanBase = structuredClone(merged);
   masterplanLastSavedSnapshot = JSON.stringify(merged);
   if (result.ctx.tookTheirs && masterplanDraft && masterplanDraft.id === mine.id) {
@@ -1677,8 +1698,7 @@ function openCreateMasterplanModal() {
     const result = await siteSaveListResource('masterplan', 'plans', (live) =>
       (live.some((p) => p.id === id) ? 'Der findes allerede en plan med det navn. Genindlæs siden.' : live.concat([newPlan])));
     if (result.ok) {
-      koordMasterplanOverride = { plans: result.list };
-      siteSaveOverride('masterplan', koordMasterplanOverride);
+      koordMasterplanDoc = { plans: result.list };
       close();
       koordMpSwitchView(id);
     } else {
@@ -1713,8 +1733,7 @@ function openDeleteMasterplanPlanConfirm(plan) {
     await koordMpAutosave.flush();
     const result = await siteSaveListResource('masterplan', 'plans', (live) => live.filter((p) => p.id !== plan.id));
     if (result.ok) {
-      koordMasterplanOverride = { plans: result.list };
-      siteSaveOverride('masterplan', koordMasterplanOverride);
+      koordMasterplanDoc = { plans: result.list };
       if (masterplanDraft && masterplanDraft.id === plan.id) masterplanDraft = null;
       close();
       koordMpSwitchView(null);
@@ -1733,6 +1752,17 @@ function renderMasterplanCard(container) {
   const card = el('section', 'card koord-mp-card');
   const head = el('div', 'card-head');
   head.appendChild(el('h2', null, 'Masterplan'));
+
+  if (!koordMasterplanDoc) {
+    card.appendChild(head);
+    const mount = el('div');
+    card.appendChild(mount);
+    container.appendChild(card);
+    koordLoadDocInto(mount, 'masterplan',
+      (data) => { koordMasterplanDoc = koordMasterplanDoc || data || { plans: [] }; },
+      () => { card.remove(); renderMasterplanCard(container); });
+    return;
+  }
 
   const plans = getMasterplanPlans();
   if (plans.length === 0) {
@@ -3026,19 +3056,19 @@ function renderLokCard(card) {
 // One row per person, one column per Lokalebooking day (koordLokalerDays(),
 // so the Fra/Til window is shared), free-text cells ("14:00 - 16:00")
 // keyed by row id + ISO date — data/fravaer.json, admin `fravaer`
-// resource, embedded for Øveplan's Fravær button. Auto-saved draft with
+// resource, also read by Øveplan's Fravær button. Auto-saved draft with
 // the same merge on save as Lokalebooking. A connected Formularer form's
 // answers are imported server-side, each once (on connect and on every
 // submit — fravaer_import_responses()), as ordinary rows: editing or
 // deleting one sticks. `connection` is server-owned and never in the draft.
 const KOORD_FRA_COLLAPSED_KEY = 'matrevy-koord-fra-collapsed';
-let koordFravaerOverride = siteLoadOverride('fravaer');
+let koordFravaerDoc = null;       // {rows, connection}, null = not read yet
 let fravaerDraft = null;          // {rows}
 let fravaerBase = null;           // the rows as this tab last knew them on the server
 let fravaerLastSavedSnapshot = '';
 let koordFraConnection = null;
 let koordFraSaveError = null;
-let koordFraRefreshed = false;    // re-read once per page load (imports since the embed)
+let koordFraRefreshed = false;    // re-read once per page load, unless the card just read it
 
 function koordFraNormalizeRow(r) {
   const { source, ...row } = r;
@@ -3062,7 +3092,7 @@ function koordFraNormalizeDoc(doc) {
 }
 
 function getEffectiveFravaerDoc() {
-  return koordFraNormalizeDoc(koordFravaerOverride || (typeof FRAVAER_DATA !== 'undefined' ? FRAVAER_DATA : null));
+  return koordFraNormalizeDoc(koordFravaerDoc);
 }
 
 function koordFraEnsureDraft() {
@@ -3114,9 +3144,8 @@ function koordFraMergeDoc(base, mine, theirs, ctx) {
   return { rows: koordMergeList((base || { rows: [] }).rows, mine.rows, theirs.rows, ctx, koordFraMergeRow) };
 }
 
-function koordFraSetOverride(rows) {
-  koordFravaerOverride = { rows, connection: koordFraConnection };
-  siteSaveOverride('fravaer', koordFravaerOverride);
+function koordFraSetDoc(rows) {
+  koordFravaerDoc = { rows, connection: koordFraConnection };
 }
 
 // Takes a live document from the server (a re-read, or a connect's
@@ -3135,7 +3164,7 @@ function koordFraTakeLive(doc) {
   fravaerBase = { rows: live.rows };
   fravaerLastSavedSnapshot = JSON.stringify(fravaerBase);
   koordFraConnection = live.connection;
-  koordFraSetOverride(live.rows);
+  koordFraSetDoc(live.rows);
   koordFraPaintConnection();
   koordFraUpdateSaveStatus();
 }
@@ -3161,7 +3190,7 @@ async function koordFraSaveNow() {
   if (!result.ok) return result;
   const merged = result.payload;
   koordFraConnection = liveConnection;
-  koordFraSetOverride(merged.rows);
+  koordFraSetDoc(merged.rows);
   fravaerBase = structuredClone(merged);
   if (result.ctx.tookTheirs && fravaerDraft) {
     fravaerDraft = koordFraMergeDoc(mine, fravaerDraft, merged, { tookTheirs: false, conflicts: 0 });
@@ -3897,6 +3926,16 @@ function renderFravaerCard(container) {
     body.appendChild(el('p', 'koord-lok-empty',
       'Der er ingen aktiv revy. Fravær kan bruges og forbindes til en formular igen, når en ny revy er startet under Arkivering.'));
     container.appendChild(card);
+    return;
+  }
+  if (!koordFravaerDoc) {
+    const mount = el('div');
+    body.appendChild(mount);
+    container.appendChild(card);
+    koordLoadDocInto(mount, 'fravaer', (data) => {
+      koordFravaerDoc = koordFravaerDoc || data || { rows: [], connection: null };
+      koordFraRefreshed = true;
+    }, () => { card.remove(); renderFravaerCard(container); });
     return;
   }
   koordFraEnsureDraft();

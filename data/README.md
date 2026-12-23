@@ -1,6 +1,6 @@
 # data/
 
-Schemas for the site's public data files.
+Schemas for the site's data files. All are public except `posts.json`, `masterplan.json` and `fravaer.json`, which the server only hands out to a login (`resource_read` in `update-data.php`).
 
 **The live files are on the server**, in `/srv/matrevy/data/site/data/` on web-1, not in this repo folder (the repo copies are stale snapshots from Oct 2, 2026 until the cleanup in `plans/migration-guide.md` untracks them). They're edited through the site's own tools (Manus, Kalender, Forside, Wiki, Koordinator, …), which save through `server/update-data.php`. The worker container regenerates the embedded `js/*-data.js` files a couple of seconds after every save (see CLAUDE.md → Hosting & data flow). After a hand edit on the server, trigger the same with `touch /srv/matrevy/data/site/.embed-requested`. Locally, run `node scripts/embed-scenes.js`.
 
@@ -12,15 +12,15 @@ Schemas for the site's public data files.
 | `cast.json` | Full cast list and role type legend |
 | `calendar.json` | Events shown on the Kalender page |
 | `archive.json` | Previous years' manus/videos shown on the Arkiv page |
-| `posts.json` | Post board with a boss/admin-pinnable column, shown on Forside |
+| `posts.json` | (Not public) Post board with a boss/admin-pinnable column, shown on Forside |
 | `bosses.json` | The static "Bosser for ..." info card on Forside |
 | `wiki.json` | Flat list of rich-text chapters shown on the Wiki page |
 | `manuscripts.json` | Upload pool of submitted sketch/song `.pdf`/`.tex` pairs, shown on the Manus page |
 | `config.json` | Small site-wide settings: the active production folder and three revyst toggles |
 | `program.json` | Medvirkende/Ordliste/QR-codes content for the printed programme booklet, edited on the Manus page's Program tab and rendered into three layouts, `archive/<folder>/Program.pdf`, `ProgramHaefte.pdf`, and `ProgramHaefteHorisontal.pdf` |
-| `masterplan.json` | Koordinator page's "Masterplan" checklist — recurring production to-dos across 5 fixed phase-tabs, replacing an externally-maintained spreadsheet |
+| `masterplan.json` | (Not public) Koordinator page's "Masterplan" checklist — recurring production to-dos across 5 fixed phase-tabs, replacing an externally-maintained spreadsheet |
 | `lokaler.json` | Koordinator page's "Lokaler & Fravær" tab — room bookings per rehearsal day (Lokalebooking) plus one-off bookings, replacing the yearly Lokalebooking spreadsheet |
-| `fravaer.json` | Koordinator page's "Lokaler & Fravær" tab — who is absent when, per rehearsal day, partly imported from a Formularer form; Øveplan's Fravær button reads it |
+| `fravaer.json` | (Not public) Koordinator page's "Lokaler & Fravær" tab — who is absent when, per rehearsal day, partly imported from a Formularer form; Øveplan's Fravær button reads it |
 | `gantt.json` | Gantt chart of the revy period (September–November) shown below the calendar on Kalender |
 | `revyugen.json` | Hour-by-hour week schedule of the revy's final nine days ("Revyugen"), shown below the Gantt chart on Kalender |
 
@@ -393,7 +393,7 @@ comments.
 }
 ```
 
-- Backs the **Fravær** card on Koordinator's Lokaler & Fravær tab (`renderFravaerCard`), **admin** `fravaer` resource, an auto-saved draft merged on save like `lokaler.json`. Embedded as `FRAVAER_DATA` for Øveplan's Fravær button.
+- Backs the **Fravær** card on Koordinator's Lokaler & Fravær tab (`renderFravaerCard`), **admin** `fravaer` resource, an auto-saved draft merged on save like `lokaler.json`. Øveplan's Fravær button reads it with the login (boss and up).
 - `rows` are people (order = display order). The columns are Lokalebooking's (never stored); `days` is free text keyed by ISO date, which Øveplan parses into a time span. `name` should match a `cast.json` name for Øveplan to use it. An empty map may come back as `[]` from PHP.
 - `source` marks a row imported from the connected form. Rows are imported once per answer (`connection.importedIds`) and never touched again, so hand edits and deletions stick.
 - `connection` (or `null`) is written only by the server (`fravaer_save_connection`, and `forms_submit`'s import); a `fravaer` save keeps whatever is live. `dayFields` maps a form field id to the date its answer belongs to.

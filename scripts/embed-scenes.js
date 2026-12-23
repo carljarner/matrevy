@@ -17,6 +17,8 @@ const root = p => path.join(__dirname, '..', p);
 const readJson = p => JSON.parse(fs.readFileSync(root(p), 'utf8'));
 
 // Each entry: one generated output file, built from one or more globals.
+// Everything embedded is public. posts.json, masterplan.json and fravaer.json
+// are not: the pages read them with the login (update-data.php resource_read).
 const EMBEDS = [
   {
     out: 'js/scenes-data.js',
@@ -50,15 +52,6 @@ const EMBEDS = [
       const years = readJson('data/archive.json').years;
       console.log(`  ${years.length} archive years`);
       return { ARCHIVE_DATA: years };
-    },
-  },
-  {
-    out: 'js/posts-data.js',
-    sources: 'data/posts.json',
-    globals: () => {
-      const posts = readJson('data/posts.json').posts;
-      console.log(`  ${posts.length} posts`);
-      return { POSTS_DATA: posts };
     },
   },
   {
@@ -107,17 +100,6 @@ const EMBEDS = [
     },
   },
   {
-    out: 'js/masterplan-data.js',
-    sources: 'data/masterplan.json',
-    globals: () => {
-      const masterplan = readJson('data/masterplan.json');
-      const rowCount = masterplan.plans.reduce(
-        (n, plan) => n + Object.values(plan.tabs).reduce((m, rows) => m + rows.length, 0), 0);
-      console.log(`  masterplan: ${masterplan.plans.length} plans, ${rowCount} rows total`);
-      return { MASTERPLAN_DATA: masterplan };
-    },
-  },
-  {
     out: 'js/lokaler-data.js',
     sources: 'data/lokaler.json',
     globals: () => {
@@ -128,19 +110,6 @@ const EMBEDS = [
         : { rooms: [], bookings: {}, other: [] };
       console.log(`  lokaler: ${lokaler.rooms.length} rooms, ${lokaler.other.length} other bookings`);
       return { LOKALER_DATA: lokaler };
-    },
-  },
-  {
-    out: 'js/fravaer-data.js',
-    sources: 'data/fravaer.json',
-    globals: () => {
-      // Tolerates a missing file — created by the first Koordinator save
-      // or form connection.
-      const fravaer = fs.existsSync(root('data/fravaer.json'))
-        ? readJson('data/fravaer.json')
-        : { rows: [], connection: null };
-      console.log(`  fravaer: ${fravaer.rows.length} rows`);
-      return { FRAVAER_DATA: fravaer };
     },
   },
   {
@@ -290,6 +259,12 @@ function writeIfChanged(out, content) {
   }
   fs.writeFileSync(root(out), content);
   console.log(`✓ Wrote ${out}`);
+}
+
+// Embeds from before those three became private; a copy left on the server
+// would still be served.
+for (const name of ['posts', 'masterplan', 'fravaer']) {
+  fs.rmSync(root(`js/${name}-data.js`), { force: true });
 }
 
 for (const embed of EMBEDS) {

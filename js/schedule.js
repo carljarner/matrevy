@@ -565,7 +565,9 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   document.getElementById('btn-build').addEventListener('click', buildGrid);
   document.getElementById('btn-lokalebooking').addEventListener('click', openLokalebookingModal);
-  document.getElementById('btn-fravaer').addEventListener('click', openFravaerModal);
+  const fravaerBtn = document.getElementById('btn-fravaer');
+  fravaerBtn.hidden = !siteHasLevel('boss');
+  fravaerBtn.addEventListener('click', openFravaerModal);
   document.getElementById('btn-export').addEventListener('click', () => window.print());
   document.addEventListener('keydown', schedHandleUndoKey);
   document.getElementById('btn-clear-schedule').addEventListener('click', clearSchedule);
@@ -1744,7 +1746,9 @@ function schedEl(tag, className, text) {
 // that day's [{label, note, warn}] (warn = shown in red, not fetched),
 // `onFetch(items)` runs on the day's "Hent", which is disabled when no
 // item is usable. Starts scrolled to today (or the next day).
-function schedOpenDayStripModal({ title, days, itemsFor, emptyItemText, onFetch }) {
+// With no days, `emptyText` is shown instead (also used for an error).
+function schedOpenDayStripModal({ title, days, itemsFor, emptyItemText, onFetch,
+  emptyText = 'Ingen øvedage i kalenderen i den valgte periode.' }) {
   const overlay = schedEl('div', 'login-overlay');
   const modal = schedEl('div', 'login-modal site-modal sched-lok-modal');
   modal.setAttribute('role', 'dialog');
@@ -1771,7 +1775,7 @@ function schedOpenDayStripModal({ title, days, itemsFor, emptyItemText, onFetch 
   modal.appendChild(schedEl('h2', null, title));
 
   if (!days.length) {
-    modal.appendChild(schedEl('p', 'sched-lok-empty', 'Ingen øvedage i kalenderen i den valgte periode.'));
+    modal.appendChild(schedEl('p', 'sched-lok-empty', emptyText));
   }
 
   const strip = schedEl('div', 'sched-lok-days');
@@ -1843,9 +1847,33 @@ function openLokalebookingModal() {
 // columns as Lokalebooking. "Hent" replaces state.absentees with that
 // day's absences (undoable with Ctrl+Z); a name not on the cast roster or
 // a time that can't be read is shown in red and left out.
-function schedFravaerDoc() {
-  const doc = schedLoadOverride('fravaer') || (typeof FRAVAER_DATA !== 'undefined' ? FRAVAER_DATA : null) || {};
-  return { rows: Array.isArray(doc.rows) ? doc.rows : [] };
+// The sheet isn't public: only boss and up see the button, and it's read
+// with the login each time (resource_read, boss-level on the server).
+async function schedReadFravaer() {
+  const auth = getSiteAuth();
+  if (siteIsFileProtocol() || !auth || !auth.password) {
+    return { ok: false, message: 'Fravær kan kun hentes på matematikrevy.dk.' };
+  }
+  let res;
+  let data = null;
+  try {
+    res = await fetch(SITE_API_ENDPOINT, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'resource_read', password: auth.password, resource: 'fravaer' }),
+    });
+  } catch (e) {
+    return { ok: false, message: 'Kunne ikke oprette forbindelse til serveren. Tjek din internetforbindelse.' };
+  }
+  if (res.status === 401 || res.status === 403) {
+    return { ok: false, message: 'Forkert eller utilstrækkelig adgangskode. Log ind igen.' };
+  }
+  try { data = await res.json(); } catch (e) { data = null; }
+  if (!res.ok || !data || data.ok !== true) {
+    return { ok: false, message: 'Fraværet kunne ikke hentes. Prøv igen senere.' };
+  }
+  const doc = data.data || {};
+  return { ok: true, rows: Array.isArray(doc.rows) ? doc.rows : [] };
 }
 
 // "14", "14:30", "14.30", "1430", "930" → minutes since midnight, or null.
@@ -1889,8 +1917,15 @@ function schedParseAbsenceText(text) {
   return null;
 }
 
-function openFravaerModal() {
-  const doc = schedFravaerDoc();
+async function openFravaerModal() {
+  const btn = document.getElementById('btn-fravaer');
+  btn.disabled = true;
+  const doc = await schedReadFravaer();
+  btn.disabled = false;
+  if (!doc.ok) {
+    schedOpenDayStripModal({ title: 'Fravær', days: [], emptyText: doc.message });
+    return;
+  }
   const castByKey = new Map((state.allCast || []).map((c) => [c.name.trim().toLowerCase(), c.name]));
   schedOpenDayStripModal({
     title: 'Fravær',
