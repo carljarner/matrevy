@@ -1323,14 +1323,15 @@
   font-size: 1rem;
 }
 
-.koord-note-text {
+.koord-note-text,
+.koord-note-item-input {
   display: block;
   resize: none;
   overflow: hidden;
   line-height: 1.45;
-  min-height: 2rem;
 }
 
+.koord-note-text { min-height: 2rem; }
 
 .koord-note-items {
   display: flex;
@@ -1338,15 +1339,18 @@
   gap: 0.1rem;
 }
 
+/* The checkbox and ✕ stay by the first line of a long item. */
 .koord-note-item {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 0.3rem;
 }
 
 .koord-note-check {
   flex: none;
-  margin: 0 0.15rem 0 0.4rem;
+  /* Centred on the first line: half of what the field's line, padding and
+     border leave around a 13px box. */
+  margin: calc((1.45rem + 0.4rem + 2px - 13px) / 2) 0.15rem 0 0.4rem;
   accent-color: var(--accent-warm-text);
   cursor: pointer;
 }
@@ -1406,9 +1410,8 @@
   padding: 0.2rem 0.35rem;
   border: 1px dashed var(--border);
   border-radius: 5px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 .koord-note-item-done .koord-note-item-text {

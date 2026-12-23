@@ -1093,6 +1093,21 @@ function siteSyncStickyHeads() {
   }
 }
 
+// ── Tab bars that scroll sideways ────────────────────────────
+// Pages rebuild their .site-tabs on every render, and a new bar starts
+// scrolled to the first tab. On a phone that can leave the chosen tab out
+// of view, so each page calls this with the bar it just built. Waits a
+// frame: the bar may not be in the page yet, and it runs before the paint.
+function siteShowActiveTab(bar) {
+  requestAnimationFrame(() => {
+    const tab = bar.querySelector('.site-tab.active');
+    if (!tab || bar.scrollWidth <= bar.clientWidth) return;
+    const barBox = bar.getBoundingClientRect();
+    const tabBox = tab.getBoundingClientRect();
+    bar.scrollLeft += (tabBox.left + tabBox.width / 2) - (barBox.left + barBox.width / 2);
+  });
+}
+
 // ── Collapsible header row ───────────────────────────────────
 // The shared .site-collapse toggle (style.css): <tag class=
 // "site-collapse-heading"><button class="site-collapse" aria-expanded>

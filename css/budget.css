@@ -1099,6 +1099,9 @@ tr.budget-row-filler td {
   display: flex;
   align-items: center;
   gap: 0.4rem;
+  /* A text field gives its column no width of its own, so without a floor
+     the drink columns squeeze the names down to nothing. */
+  min-width: 8rem;
 }
 
 /* "har betalt" marker (js/budget.js's own stregRenderRow). */
@@ -1195,14 +1198,14 @@ tr.budget-row-filler td {
 /* --- Mobile (≤719px, site-wide breakpoint) ---------------------------
    Grid stays a horizontally-scrolled table at every width (like
    faellesspisning.css's own, not loaded on this page — a many-category
-   grid can't sensibly stack) — this only shrinks the sticky Navn column,
-   which otherwise eats too much of a phone's limited width before the
+   grid can't sensibly stack) — this only caps the sticky Navn column a bit
+   lower, so it doesn't eat too much of a phone's limited width before the
    drink-tally columns even start. */
 @media (max-width: 719px) {
   .streg-table { font-size: 0.8rem; }
   .streg-table th,
   .streg-table td { padding: 0.3rem 0.4rem; }
-  .streg-table .streg-col-navn { max-width: 6rem; }
+  .streg-table .streg-col-navn { max-width: 9rem; }
 }
 
 /* --- Connect-to-formular modal + "Er du sikker?" confirms, mirroring
@@ -1402,6 +1405,9 @@ tr.budget-row-filler td {
   }
 
   .budget-sheet-table tfoot tr { border-color: var(--text); }
+  /* The card's own border replaces the line above the totals, which would
+     otherwise repeat on every stacked cell. */
+  .budget-sheet-table tfoot .budget-sheet-total td { border-top: none; }
 
   .budget-table td { border-bottom: none; padding: 0.2rem 0; }
 
@@ -1429,15 +1435,19 @@ tr.budget-row-filler td {
   .budget-sheet-table td:nth-child(3)::before { content: "Brugt"; }
   .budget-sheet-table td:nth-child(4)::before { content: "Rest"; }
 
+  /* The negative margin cancels the field's own padding and border, so the
+     number ends flush with Brugt and Rest below it. */
   .budget-sheet-table .budget-plan-input {
     width: auto;
     flex: 0 1 140px;
     max-width: none;
+    margin: 0 calc(-0.45rem - 1px) 0 0;
+    text-align: right;
   }
 
   /* .budget-sheet-table-editing (the Rediger-mode expense table) is also
      excluded here — its columns don't match the paid ledger's either, and
-     it gets its own plain (unlabelled) mobile treatment below instead. */
+     it gets its own labels below instead. */
   .budget-table:not(.budget-sheet-table):not(.budget-sheet-table-editing) td:nth-child(2)::before { content: "Dato"; }
   .budget-table:not(.budget-sheet-table):not(.budget-sheet-table-editing) td:nth-child(3)::before { content: "Betalt"; }
   .budget-table:not(.budget-sheet-table):not(.budget-sheet-table-editing) td:nth-child(4)::before { content: "Beløb"; }
@@ -1464,23 +1474,39 @@ tr.budget-row-filler td {
      ".budget-table tr { display: block }" rule above. */
   .budget-table tr.budget-row-filler { display: none; }
 
-  /* The Rediger-mode expense table's columns (Kategori / Bilagslabel /
-     Brugt / Rest / delete) don't line up with the generic
-     first-cell-as-heading + labelled-value-rows pattern above (every cell
-     is an input or an icon button, not plain text) — skip both, let every
-     cell just stack plainly in order; the inputs' own content already
-     carries the meaning. */
-  .budget-sheet-table-editing td:first-child {
+  /* The Rediger-mode expense table (Kategori / Bilagslabel / Brugt / Rest /
+     delete): the same card, with the ✕ up beside the category name. */
+  .budget-sheet-table-editing td:nth-child(2)::before { content: "Bilagslabel"; }
+  .budget-sheet-table-editing td:nth-child(3)::before { content: "Brugt"; }
+  .budget-sheet-table-editing td:nth-child(4)::before { content: "Rest"; }
+
+  .budget-sheet-table-editing tr.budget-subcat-wrap-tr td {
+    border-bottom: none;
     font-weight: normal;
+    padding-bottom: 0;
   }
-  .budget-sheet-table-editing td:not(:first-child) {
-    display: block;
-    text-align: left;
+
+  .budget-sheet-table-editing tr.budget-manage-tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
   }
-  .budget-sheet-table-editing td:not(:first-child)::before {
-    content: none;
+  .budget-sheet-table-editing tr.budget-manage-tr td { grid-column: 1 / -1; }
+  .budget-sheet-table-editing tr.budget-manage-tr td:first-child { grid-area: 1 / 1; }
+  .budget-sheet-table-editing tr.budget-manage-tr td:last-child {
+    grid-area: 1 / 2;
+    justify-content: flex-end;
   }
-  .budget-manage-bilag-input { max-width: none; }
+  /* The field's negative margin (its base rule) already lines its text up
+     with the amounts below. */
+  .budget-manage-bilag-input { text-align: right; }
+
+  /* The drop zone after the last category is a strip, not a card. */
+  .budget-table tbody tr.budget-manage-drop-tail-row {
+    border: none;
+    padding: 0;
+    margin: 0;
+  }
 
   /* Indtægter rows (both normal and Rediger mode) already stack fine via
      .budget-income-row's own flex — just let the name/amount shrink to fit

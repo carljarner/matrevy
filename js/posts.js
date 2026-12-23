@@ -336,7 +336,10 @@ function createPostHeaderElement(post, { showPin = false } = {}) {
     category.textContent = post.title;
     meta.appendChild(category);
   }
-  meta.appendChild(document.createTextNode(formatPostDateTime(post.date)));
+  const date = document.createElement('span');
+  date.className = 'post-card-date';
+  date.textContent = formatPostDateTime(post.date);
+  meta.appendChild(date);
   headtext.appendChild(meta);
 
   header.appendChild(headtext);

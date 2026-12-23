@@ -444,6 +444,7 @@ function rekvisitRenderTabs(root) {
     tabs.appendChild(btn);
   }
   root.appendChild(tabs);
+  siteShowActiveTab(tabs);
 }
 
 function rekvisitShowError(message) {

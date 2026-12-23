@@ -1700,12 +1700,12 @@ body.site-menu-open {
   margin-top: 0.1rem;
 }
 
+/* The title wraps rather than being cut: this is the only place it's shown,
+   in the opened post too. */
 .post-card-category {
   display: inline-block;
-  max-width: 60%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   vertical-align: bottom;
   background: var(--accent-warm-fill);
   color: var(--accent-warm-text);
@@ -1714,6 +1714,8 @@ body.site-menu-open {
   padding: 0.05rem 0.4rem;
   margin-right: 0.3rem;
 }
+
+.post-card-date { white-space: nowrap; }
 
 .post-card .post-detail-text {
   margin: 0.75rem 0 0;

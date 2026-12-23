@@ -1554,6 +1554,7 @@ function renderMpTabBar() {
     btnBar.appendChild(btn);
   });
   mount.appendChild(btnBar);
+  siteShowActiveTab(btnBar);
 }
 
 // Called after every edit (cheap, also on every keystroke): queues an
@@ -4249,6 +4250,7 @@ function renderKoordModeTabs(root) {
     tabs.appendChild(btn);
   });
   root.appendChild(tabs);
+  siteShowActiveTab(tabs);
 }
 
 // "Arkivering" tab: a wide left "Guide til Arkivering" card
@@ -5216,8 +5218,18 @@ function koordDropNote(column, beforeNote, group) {
 
 function koordAutoGrow(textarea) {
   textarea.style.height = 'auto';
-  textarea.style.height = `${textarea.scrollHeight}px`;
+  // scrollHeight leaves out the border, the height has to include it.
+  const border = textarea.offsetHeight - textarea.clientHeight;
+  textarea.style.height = `${textarea.scrollHeight + border}px`;
 }
+
+// The heights are measured, so they go stale when the lines break somewhere
+// else: the window changes width (a phone is turned), or the font arrives.
+function koordGrowNotes() {
+  document.querySelectorAll('.koord-note textarea').forEach(koordAutoGrow);
+}
+window.addEventListener('resize', koordGrowNotes);
+document.fonts.ready.then(koordGrowNotes);
 
 function koordBuildNote(note) {
   const card = el('div', 'koord-note' + (note.color ? ` koord-note-${note.color}` : ''));
@@ -5347,13 +5359,24 @@ function koordBuildNoteItem(note, item, reordering) {
   });
   row.appendChild(box);
 
-  const input = document.createElement('input');
-  input.type = 'text';
+  // A textarea so a long item wraps instead of being cut, but still one line
+  // of text: Enter makes the next item, and pasted line breaks become spaces.
+  const input = document.createElement('textarea');
+  input.rows = 1;
   input.className = 'site-inline-field koord-note-item-input';
   input.value = item.text;
   input.maxLength = 500;
   input.placeholder = 'Punkt';
-  input.addEventListener('input', () => { item.text = input.value; });
+  input.addEventListener('input', () => {
+    if (/[\r\n]/.test(input.value)) {
+      const caret = input.value.slice(0, input.selectionStart).replace(/\s*[\r\n]+\s*/g, ' ').length;
+      input.value = input.value.replace(/\s*[\r\n]+\s*/g, ' ');
+      input.setSelectionRange(caret, caret);
+    }
+    item.text = input.value;
+    koordAutoGrow(input);
+  });
+  requestAnimationFrame(() => koordAutoGrow(input));
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
       e.preventDefault();
@@ -5371,6 +5394,7 @@ function koordBuildNoteItem(note, item, reordering) {
       if (indent === current) return;
       item.indent = indent;
       row.style.setProperty('--indent', String(indent));
+      koordAutoGrow(input);
     } else if (e.key === 'Backspace' && input.value === '') {
       e.preventDefault();
       const prev = note.items[note.items.indexOf(item) - 1];

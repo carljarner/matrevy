@@ -346,10 +346,11 @@
 }
 
 /* A day past its closing time (faellesIsDayClosed): muted header; its
-   checkboxes are disabled for everyone below admin. */
+   checkboxes are disabled for everyone below admin. A paler colour, never
+   opacity: the header row follows the page down over the checkboxes, and a
+   see-through cell shows them. */
 .faelles-table th.faelles-col-closed {
-  color: var(--text-muted);
-  opacity: 0.8;
+  color: color-mix(in srgb, var(--text-muted) 80%, var(--surface));
 }
 
 /* A closed day's checkbox is drawn by hand so it keeps an open one's amber,

@@ -856,6 +856,11 @@ function applyBuild({ startTime, endTime, segmentMinutes, gapMinutes, roomLines,
   renderGrid();
   renderSceneSidebar();
   saveState();
+
+  // On a phone the plan is far below the button, so go to it.
+  if (window.matchMedia('(max-width: 719px)').matches) {
+    document.querySelector('.sched-main').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
 }
 
 // ── Render grid ───────────────────────────────────────────

@@ -392,7 +392,9 @@
 
   .teknik-row-meta {
     order: 3;
-    flex-basis: 100%;
+    /* May shrink and wrap, or a long name runs past the card's edge. */
+    flex: 0 1 100%;
+    white-space: normal;
     padding-left: 4.2rem;
     font-size: 0.8rem;
   }

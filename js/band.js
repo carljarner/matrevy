@@ -610,6 +610,7 @@ function bandRenderTabs(root) {
     tabs.appendChild(btn);
   }
   root.appendChild(tabs);
+  siteShowActiveTab(tabs);
 }
 
 function bandShowError(message) {

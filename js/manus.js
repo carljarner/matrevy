@@ -6358,6 +6358,7 @@ function renderTabBar() {
     btnBar.appendChild(btn);
   }
   mount.appendChild(btnBar);
+  siteShowActiveTab(btnBar);
 }
 
 function renderActiveTabPanel() {

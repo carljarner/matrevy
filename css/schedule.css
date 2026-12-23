@@ -874,6 +874,22 @@
   .sched-main {
     overflow-x: auto;
     padding: 1.25rem 1rem;
+    /* "Byg øveplan" scrolls here; stop below the sticky site header. */
+    scroll-margin-top: 56px;
+  }
+}
+
+/* The times stay put while the plan scrolls sideways. Their lines are drawn
+   as a shadow, because collapsed table borders don't move with a sticky
+   cell. */
+@media screen and (max-width: 719px) {
+  .sched-table .col-time {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+  }
+  .sched-table td.col-time {
+    box-shadow: inset -1px -1px 0 0 var(--border);
   }
 }
 
@@ -891,8 +907,13 @@
   font-size: 0.78rem;
 }
 
+/* Never taller than the screen: the names scroll inside each day, so the
+   ✕, the dates and "Hent" stay in reach. */
 .sched-lok-modal {
   width: min(960px, 94vw);
+  max-height: 85vh;
+  display: flex;
+  flex-direction: column;
 }
 
 .sched-lok-empty {
@@ -907,6 +928,7 @@
   gap: 0.6rem;
   overflow-x: auto;
   padding-bottom: 0.5rem;
+  min-height: 0;
 }
 
 .sched-lok-day {
@@ -946,6 +968,8 @@
   margin: 0;
   padding: 0;
   flex: 1;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .sched-lok-room {
