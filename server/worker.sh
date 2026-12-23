@@ -20,6 +20,11 @@ cd /app
 
 log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*"; }
 
+# Docker asks a container to stop with SIGTERM, which bash ignores as process
+# 1 unless it's trapped. Without this every deploy waits 30 s for it to be
+# killed, with the site down meanwhile. Runs once the current command is done.
+trap 'exit 0' TERM
+
 log "worker started"
 node scripts/embed-scenes.js >/dev/null || log "embed-scenes failed at startup"
 

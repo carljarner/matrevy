@@ -13,6 +13,11 @@ SITE=/data/site
 
 log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*"; }
 
+# Docker asks a container to stop with SIGTERM, which bash ignores as process
+# 1 unless it's trapped. Without this every deploy waits 30 s for it to be
+# killed, with the site down meanwhile. Runs once the current command is done.
+trap 'exit 0' TERM
+
 # ── Archive mirror to GitHub ─────────────────────────────────
 # Runs once writes under archive/ have been quiet for ARCHIVE_SYNC_QUIET_SECONDS,
 # so a burst of uploads or a PDF build becomes one commit. Needs a deploy key
@@ -173,5 +178,5 @@ touch /tmp/mirror-heartbeat
 while true; do
   touch /tmp/mirror-heartbeat
   if [ -n "$enabled" ] && archive_sync_due; then archive_sync_run; fi
-  sleep 5
+  sleep 2
 done
