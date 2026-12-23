@@ -789,6 +789,10 @@ function checkPdflatexAvailable() {
 // cross-reference needs the second pass). Returns the compiled PDF's path.
 // A failure throws a LatexError carrying the parsed log (parseLatexLog), so
 // main() can report which document/scene/line broke (buildErrorEntry).
+// A manuscript can loop forever, which would block every embed after it, so
+// each pass is killed after TEX_TIMEOUT_MS (a normal one takes seconds).
+const TEX_TIMEOUT_MS = Number(process.env.TEX_TIMEOUT_MS) || 60 * 1000;
+
 function compileTex(workDir, texFileName) {
   fs.mkdirSync(workDir, { recursive: true });
   fs.copyFileSync(REVY_STY, path.join(workDir, 'revy.sty'));
@@ -796,6 +800,8 @@ function compileTex(workDir, texFileName) {
     const result = spawnSync('pdflatex', ['-interaction=nonstopmode', '-halt-on-error', texFileName], {
       cwd: workDir,
       encoding: 'utf8',
+      timeout: TEX_TIMEOUT_MS,
+      killSignal: 'SIGKILL',
       // TeX wraps log lines at 79 chars by default, which would cut the
       // "l.<N> …" context line (and long messages) in half.
       env: { ...process.env, max_print_line: '10000', error_line: '254', half_error_line: '238' },
@@ -805,7 +811,10 @@ function compileTex(workDir, texFileName) {
       const log = fs.existsSync(logPath)
         ? fs.readFileSync(logPath, 'latin1')
         : (result.stdout || '') + (result.stderr || '');
-      throw new LatexError(texFileName, pass, log);
+      const timedOut = Boolean(result.error && result.error.code === 'ETIMEDOUT');
+      throw new LatexError(texFileName, pass, log, timedOut
+        ? `LaTeX blev ikke færdig inden for ${Math.round(TEX_TIMEOUT_MS / 1000)} sekunder og blev stoppet (måske en uendelig løkke i manuskriptet)`
+        : null);
     }
   }
   return path.join(workDir, texFileName.replace(/\.tex$/, '.pdf'));
@@ -831,8 +840,10 @@ function writeStatus(status) {
 }
 
 class LatexError extends Error {
-  constructor(texFileName, pass, log) {
+  // `message` replaces the log's own (a killed run has no error in its log).
+  constructor(texFileName, pass, log, message = null) {
     const parsed = parseLatexLog(log);
+    if (message) parsed.message = message;
     super(`pdflatex failed (pass ${pass}) compiling ${texFileName}: ${parsed.message}`);
     this.latex = parsed;
   }

@@ -35,22 +35,45 @@ services:
       retries: 3
       start_period: 20s
     restart: unless-stopped
+  # Builds the embeds and the PDFs. LaTeX runs uploaded manuscripts and can
+  # read whatever this container can, so it only gets the site's own files:
+  # no private folders and no deploy key (server/Dockerfile.worker also
+  # empties the environment Coolify passes in).
   worker:
     build:
       context: .
       dockerfile: server/Dockerfile.worker
-    environment:
-      # Mirrors archive/ to the GitHub repo (server/worker.sh). Base64 of a
-      # deploy key with write access; leave empty to turn the mirror off.
-      ARCHIVE_SYNC_DEPLOY_KEY: ${ARCHIVE_SYNC_DEPLOY_KEY:-}
-      ARCHIVE_SYNC_QUIET_SECONDS: ${ARCHIVE_SYNC_QUIET_SECONDS:-300}
     volumes:
-      - /srv/matrevy/data:/data
+      - /srv/matrevy/data/site:/data/site
     # worker.sh touches the heartbeat every loop pass (every 2 s when idle);
     # 15 min of silence means the loop is stuck. start_period covers the
     # startup embed before the first pass.
     healthcheck:
       test: ["CMD-SHELL", "find /tmp/worker-heartbeat -mmin -15 | grep -q ."]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 120s
+    restart: unless-stopped
+  # Mirrors archive/ to the GitHub repo (server/mirror.sh).
+  mirror:
+    build:
+      context: .
+      dockerfile: server/Dockerfile.worker
+    command: ["bash", "/app/mirror.sh"]
+    user: "33:33"
+    environment:
+      # Base64 of a deploy key with write access; leave empty to turn the
+      # mirror off.
+      ARCHIVE_SYNC_DEPLOY_KEY: ${ARCHIVE_SYNC_DEPLOY_KEY:-}
+      ARCHIVE_SYNC_QUIET_SECONDS: ${ARCHIVE_SYNC_QUIET_SECONDS:-300}
+    volumes:
+      - /srv/matrevy/data/site:/data/site
+      - /srv/matrevy/data/archive-git:/data/archive-git
+    # Touched every few seconds, except during a sync, which can take a
+    # while on a first clone or a big push.
+    healthcheck:
+      test: ["CMD-SHELL", "find /tmp/mirror-heartbeat -mmin -60 | grep -q ."]
       interval: 60s
       timeout: 5s
       retries: 3

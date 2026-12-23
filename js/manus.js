@@ -7977,7 +7977,7 @@ function renderAdminSettings() {
 
 // "Revyster kan se manus" publishes more than the PDF links: Arkiv's Manus
 // pill and the GitHub mirror's view of the current production
-// (server/worker.sh) follow it, and with "Revyster kan se roller" Øveplan's
+// (server/mirror.sh) follow it, and with "Revyster kan se roller" Øveplan's
 // and Ninjas' scenes too, so either direction of either toggle asks.
 function manusConfirmPublish(next) {
   return manusConfirmToggle(next, {

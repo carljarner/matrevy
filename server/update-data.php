@@ -790,7 +790,8 @@ if ($action !== 'save') {
 // `sha` is the sha1 of the file's bytes, read and compared under one lock.
 //
 // After a write it drops flag files for the worker container
-// (server/worker.sh), which replace the two GitHub Actions:
+// (server/worker.sh) and, the last one, the mirror container
+// (server/mirror.sh), which replace the two GitHub Actions:
 //   .embed-requested       any change under data/  -> rerun embed-scenes.js
 //   .regen-pdfs-requested  message has [regen-pdfs] -> rerun generate-pdfs.js
 //   .archive-sync-requested any change under archive/ -> mirror archive/ to
@@ -863,7 +864,7 @@ function github_api($method, $path, $payload = null) {
     // config.json decides what the GitHub mirror shows of the current
     // production (pdfLinksVisibleToRevyst, rolesVisibleToRevyst,
     // currentProductionFolder), so sync
-    // now: a backdated flag counts as already quiet in worker.sh.
+    // now: a backdated flag counts as already quiet in mirror.sh.
     if ($rel === 'data/config.json') {
       touch($root . '/.archive-sync-requested', time() - 86400);
     }
@@ -10308,7 +10309,7 @@ function save_config($payload) {
   // rolesVisibleToRevyst: Manus's "Revyster kan se roller". Only counts while
   // pdfLinksVisibleToRevyst is on too; until then revyster get redacted roles
   // (\role{A}[navn]) and no cast (Øveplan, Ninjas, Rollefordeling, the GitHub
-  // mirror's anonym/ view in server/worker.sh).
+  // mirror's anonym/ view in server/mirror.sh).
   $hasRolesFlag = array_key_exists('rolesVisibleToRevyst', $payload);
   $rolesFlag = $payload['rolesVisibleToRevyst'] ?? false;
   if ($hasRolesFlag && !is_bool($rolesFlag)) {

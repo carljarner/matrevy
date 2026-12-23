@@ -1,6 +1,8 @@
 # Worker container: reruns scripts/embed-scenes.js and scripts/generate-pdfs.js
 # when update-data.php asks for it (server/worker.sh). Build context is the
-# repo root. Same TeX image as the old generate-pdfs.yml Action.
+# repo root. Same TeX image as the old generate-pdfs.yml Action. The mirror
+# container (server/mirror.sh) is built from this file too, with its own
+# command, so the two share every layer on the small root disk.
 FROM texlive/texlive:latest-medium
 RUN apt-get update && apt-get install -y --no-install-recommends nodejs npm git openssh-client rsync \
  && rm -rf /var/lib/apt/lists/*
@@ -9,7 +11,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 COPY scripts ./scripts
 COPY manus ./manus
-COPY server/worker.sh ./worker.sh
+COPY server/worker.sh server/mirror.sh ./
 # The scripts resolve every path relative to the repo root (/app); point the
 # data folders and the generated outputs at the shared disk.
 RUN ln -s /data/site/data data \
@@ -17,11 +19,16 @@ RUN ln -s /data/site/data data \
  && ln -s /data/site/generated/js js \
  && ln -s /data/site/generated/calendar.ics calendar.ics \
  && chown -R 33:33 /app
-# Run as www-data's uid, so the web container can still overwrite and move
-# the files the worker writes (and vice versa).
-USER 33:33
 ENV HOME=/tmp
 # generate-pdfs.js's run status, read by update-data.php's manus_pdf_status;
 # generated/ isn't web-served.
 ENV PDF_STATUS_FILE=/data/site/generated/pdf-status.json
-CMD ["bash", "/app/worker.sh"]
+# Coolify gives every container all of the app's environment variables, the
+# passwords and the deploy key included, and an uploaded manuscript could
+# print them through LaTeX (/proc/1/environ). So the worker starts with an
+# emptied environment plus the few variables it needs. `exec` keeps it one
+# process. It runs as www-data's uid, so the web container can still
+# overwrite and move the files it writes (and vice versa). The container's
+# own user stays root, because the healthcheck gets the full environment
+# each time it runs, and only another root process can read that.
+CMD ["sh", "-c", "exec setpriv --reuid=33 --regid=33 --clear-groups --no-new-privs env -i PATH=\"$PATH\" HOME=/tmp LANG=C.UTF-8 LC_ALL=C.UTF-8 PDF_STATUS_FILE=\"$PDF_STATUS_FILE\" bash /app/worker.sh"]

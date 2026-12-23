@@ -1,6 +1,12 @@
 # Build context for server/Dockerfile.site and server/Dockerfile.worker.
 # The live data lives on the server's disk (/srv/matrevy/data/site), never
-# in the images.
+# in the images. The web image serves everything else in the repo root, so
+# anything that isn't part of the site has to be listed here.
+.env*
+.dockerignore
+.gitignore
+docker-compose*.yml
+docker-compose*.yaml
 .git
 .DS_Store
 node_modules

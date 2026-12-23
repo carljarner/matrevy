@@ -23,7 +23,7 @@ Internal website for Matematikrevyen (Danish student revue) at `matematikrevy.dk
 - **Roles**: always call `classifyOrKeep`, never `classifyRoleCode` (a role may already be a category; `"Koreograf"` would re-classify as Kor). Lives in `schedule.js`, copied verbatim into `manus.js` and `scripts/generate-pdfs.js`.
 - **Server safety**: `github_api()` can write anything under `SITE_DATA_DIR`, so the path allow-list regexes in `update-data.php` are the only guard. **Never relax one without an equally strict replacement.**
 - **PHP const-ordering landmine**: top-level `const`s register in execution order, and most action groups dispatch near the top of `update-data.php`, so their handlers use **hoisted functions** (`budget_receipt_re()`, `band_max_upload_bytes()`, …), not consts declared later.
-- **Git**: the worker pushes `[skip ci]` commits to `main` (only under `archive/`), so `git pull --rebase` before pushing. Never edit the repo's `archive/`; the next sync overwrites it.
+- **Git**: the mirror container pushes `[skip ci]` commits to `main` (only under `archive/`), so `git pull --rebase` before pushing. Never edit the repo's `archive/`; the next sync overwrites it.
 - **`vendor/leadsheets/`** is the Lead Sheets editor (github.com/carljarner/leadsheets), copied unchanged by `scripts/sync-leadsheets.sh`. Never edit it here: change the editor in the Lead Sheets repo and re-run the script.
 
 ## Where to look
@@ -51,7 +51,7 @@ Internal website for Matematikrevyen (Danish student revue) at `matematikrevy.dk
 | Program (Redskaber; scratch Medvirkende/Ordliste, internally `programkladde` server-side) | `program.*` | `program.md` |
 | Øveplan | `schedule.*` | `oveplan.md` |
 | Header/nav/login | `js/site.js` | `site-shell.md` |
-| Containers, worker, archive mirror, dispatch order | `server/**`, `docker-compose.yml` | `server.md` |
+| Containers, worker, archive mirror, private public-folder files, dispatch order | `server/**`, `docker-compose.yml` | `server.md` |
 
 `update-data.php` serves every feature, so it doesn't trigger page rules: **before changing a feature's actions there, read that feature's rule file.** Schemas for public data files: `data/README.md`.
 

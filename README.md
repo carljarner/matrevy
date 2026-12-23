@@ -47,22 +47,24 @@ There are four levels: public, revyst, boss and admin. Each level beyond public 
 │   ├── update-data.php  The write API (login, saves, uploads, Budget/Forms/Fællesspisning)
 │   ├── Dockerfile.site  Web container (Apache + PHP, serves the site and the API)
 │   ├── Dockerfile.worker, worker.sh   Worker container (reruns the two scripts on demand)
+│   ├── mirror.sh        Mirror container (pushes archive/ to GitHub; same image as the worker)
 │   ├── apache-site.conf, apache-matrevy.conf, php.ini
 │   └── config.docker.php   Reads passwords and paths from environment variables
-├── docker-compose.yml   The two containers, as deployed by Coolify
+├── docker-compose.yml   The three containers, as deployed by Coolify
 └── data/README.md       Schemas for every data file
 ```
 
 The live data (`data/`, `posts/`, `wiki/`, `calendar.ics` and the generated `js/*-data.js` files) is on the server, not in git. For local work, pull a copy with `rsync` and run `node scripts/embed-scenes.js` (CLAUDE.md, "Local development"); git ignores those copies.
 
-`archive/` is different: the worker mirrors the server's archive into it (one-way), about 5 minutes after the last change, so old and current productions stay browsable on GitHub. Don't edit it in the repo. Because the worker pushes to `main`, run `git pull --rebase` before you push.
+`archive/` is different: the mirror container copies the server's archive into it (one-way), about 5 minutes after the last change, so old and current productions stay browsable on GitHub. Don't edit it in the repo. Because the mirror pushes to `main`, run `git pull --rebase` before you push.
 
 ## How it runs
 
 Everything runs on **web-1**, a Hetzner server (`188.245.30.36`) managed with **Coolify**, as one Docker Compose app built from this repo's `main` branch:
 
 - **web:** Apache + PHP. Serves every page and `update-data.php`.
-- **worker:** TeX Live + Node. Regenerates `js/*-data.js` and `calendar.ics` within a couple of seconds of any save, and builds the PDFs when someone clicks "Generér PDF'er" on Manus (about 15 seconds). It also pushes `archive/` to GitHub once archive changes have been quiet for 5 minutes (needs `ARCHIVE_SYNC_DEPLOY_KEY` in Coolify).
+- **worker:** TeX Live + Node. Regenerates `js/*-data.js` and `calendar.ics` within a couple of seconds of any save, and builds the PDFs when someone clicks "Generér PDF'er" on Manus (about 15 seconds). It runs LaTeX on uploaded manuscripts, so it has no access to the private data, the passwords or the GitHub key.
+- **mirror:** Pushes `archive/` to GitHub once archive changes have been quiet for 5 minutes (needs `ARCHIVE_SYNC_DEPLOY_KEY` in Coolify).
 
 Data lives on the server's disk under `/srv/matrevy/data`:
 
@@ -91,7 +93,7 @@ TLS certificates come from Let's Encrypt automatically, through Coolify's Traefi
 
 ## Deploying
 
-Push to `main`. Coolify rebuilds and redeploys both containers within a few minutes. Saving data on the site doesn't involve git at all.
+Push to `main`. Coolify rebuilds and redeploys the containers within a few minutes. Saving data on the site doesn't involve git at all.
 
 To change the satyr, revyst or boss password, use the "Adgangskoder" card on Koordinator → Arkivering (no redeploy). An empty field there, or a deleted `passwords.json`, falls back to the Coolify value. To change the admin password, edit `ADMIN_PASSWORD` in Coolify, then redeploy.
 
@@ -178,6 +180,6 @@ chown -R 33:33 /srv/matrevy/data
 | `Permission denied` under `/data` | Wrong owner on the host folder | `chown -R 33:33 /srv/matrevy/data` (Apache and the worker run as user 33) |
 | Saved data doesn't show up | Worker stopped or failing | `worker` logs in Coolify; a lingering `/srv/matrevy/data/site/.embed-requested` means the worker isn't running |
 | "Generér PDF'er" fails | No scenes in the production yet, or a LaTeX package missing from the medium TeX image | Worker log. For a missing package, change `Dockerfile.worker` to `texlive/texlive:latest`. |
-| Archive not updating on GitHub | No or wrong deploy key, or a push failed | `worker` logs (`archive sync: …`). Check `ARCHIVE_SYNC_DEPLOY_KEY` in Coolify and that the deploy key has write access |
+| Archive not updating on GitHub | No or wrong deploy key, or a push failed | `mirror` logs (`archive sync: …`). Check `ARCHIVE_SYNC_DEPLOY_KEY` in Coolify and that the deploy key has write access |
 | Disk filling up | Old Docker images | Coolify **Settings → Docker cleanup**, or `docker system prune -af` |
 | Locked out of SSH | Key lost or config mistake | Hetzner Console → server → **Console** gives a browser terminal |

@@ -18,7 +18,7 @@ The summary is in CLAUDE.md; this is the detail for work under `server/`.
 - **LaTeX runs uploaded manuscripts and can read every file the worker's user can** (TeX's `openin_any` setting doesn't stop it), so a chosen `.tex` could print it into a public PDF. That's why the worker has no private folders and no deploy key. Coolify also passes **every** app environment variable (all passwords, the deploy key) to **every** container through `env_file`, whatever `environment:` says, so `Dockerfile.worker`'s `CMD` starts `worker.sh` with `env -i` plus a short list: a new variable the scripts need must be added there. The container's user is root and `setpriv` drops `worker.sh` to uid 33, so the healthcheck process, which does get the full environment, can't be read by LaTeX either.
 - **`mirror`** (`server/mirror.sh`, same image as `worker` with its own `command`, uid 33): see below.
 
-## Archive mirror to GitHub (`worker.sh`)
+## Private files in the public folder
 
 `posts.json`, `masterplan.json` and `fravaer.json` live in `/data/site/data` like the public files (same `github_api()` writes, shas and backups), but `apache-site.conf` denies them and `embed-scenes.js` doesn't embed them (it also deletes their old `js/*-data.js`). The only way to read them is `resource_read`: posts from revyst, the rest from boss. Post images (`posts/<id>/image.jpg`) are still public to anyone with the address. Old versions of `posts.json` and `masterplan.json` are in the public repo's git history.
 
