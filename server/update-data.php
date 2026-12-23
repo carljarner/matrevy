@@ -1602,17 +1602,29 @@ function handle_budget($action, $body) {
   respond(400, ['error' => 'unknown_action']);
 }
 
-// Next bilag number for a category = max existing n + 1 (so deletions never
-// reuse a number). Shared by budget_approve and budget_expense_add.
-function budget_next_n($budgetId, $category) {
-  $existing = budget_load($budgetId, 'expenses.json', ['expenses' => []])['expenses'] ?? [];
-  $maxN = 0;
-  foreach ($existing as $e) {
-    if (($e['category'] ?? null) === $category && isset($e['n']) && (int) $e['n'] > $maxN) {
-      $maxN = (int) $e['n'];
-    }
+// Next bilag number for a category: one more than the highest ever given
+// out there, so a number is never used for two receipts. The highest is
+// among the category's expenses or, when that one has left it (removed for
+// good, or moved to another category), in expenses.json's `lastN`
+// ({category: n}, see budget_keep_n). ↔ previewBilag in js/budget.js.
+function budget_next_n_in($json, $category) {
+  $maxN = (int) ($json['lastN'][$category] ?? 0);
+  foreach ($json['expenses'] ?? [] as $e) {
+    if (($e['category'] ?? null) === $category) $maxN = max($maxN, (int) ($e['n'] ?? 0));
   }
   return $maxN + 1;
+}
+
+function budget_next_n($budgetId, $category) {
+  return budget_next_n_in(budget_load($budgetId, 'expenses.json', ['expenses' => []]), $category);
+}
+
+// Remembers the number of an expense that is about to leave its category.
+function budget_keep_n($json, $expense) {
+  $category = $expense['category'] ?? null;
+  if (!is_string($category)) return $json;
+  $json['lastN'][$category] = max((int) ($json['lastN'][$category] ?? 0), (int) ($expense['n'] ?? 0));
+  return $json;
 }
 
 // Revyst appends ONE reimbursement request (+ its receipt). The client never
@@ -2219,19 +2231,12 @@ function budget_expense_update($body) {
         // — foreach-by-reference over a `??` result mutates a throwaway copy, so the
         // edit would silently not persist (handler still returns ok:true).
         $expenses = $json['expenses'] ?? [];
-        // Next bilag number in the new category, computed under the lock
-        // (max existing n + 1, like budget_next_n, so numbers are never reused).
-        $newN = 1;
-        if ($categoryChanged) {
-          foreach ($expenses as $other) {
-            if (($other['category'] ?? null) === $newCategory && isset($other['n']) && (int) $other['n'] >= $newN) {
-              $newN = (int) $other['n'] + 1;
-            }
-          }
-        }
+        // The new category's next bilag number, computed under the lock.
+        $newN = $categoryChanged ? budget_next_n_in($json, $newCategory) : null;
         foreach ($expenses as &$e) {
           if (($e['id'] ?? null) === $id) {
             if ($categoryChanged) {
+              $json = budget_keep_n($json, $e);
               $e['category'] = $newCategory;
               $e['n']        = $newN;
               $e['bilag']    = $newAbbrev . '_' . $newN;
@@ -2287,9 +2292,8 @@ function budget_expense_update($body) {
 
 // Admin: permanently remove an already soft-deleted expense — the only
 // path that actually erases the ledger record and its receipt file. Never
-// renumbers other receipts in the category: budget_next_n() already picks
-// max-existing-n + 1 specifically so deletions never reuse a bilag number,
-// so a gap left behind here is expected, not a bug to fix up.
+// renumbers other receipts in the category, and the number isn't used again
+// (budget_keep_n), so a gap left behind here is expected, not a bug to fix up.
 // $body['budgetId'] (optional) picks which budget; defaults to the active
 // budget.
 function budget_expense_remove($body) {
@@ -2304,6 +2308,7 @@ function budget_expense_remove($body) {
       $keep[] = $e;
     }
     $json['expenses'] = $keep;
+    if ($removed !== null) $json = budget_keep_n($json, $removed);
     return $json;
   });
   if ($removed === null) respond(404, ['error' => 'not_found']);
@@ -3765,7 +3770,10 @@ function forms_admin_read($body, $level) {
 // resends the current definition with status flipped) and to create a form
 // from a template (client clones the template's fields into a fresh draft
 // and calls this with no id).
-function forms_save($body) {
+// Synlighed (who can see the answers) only follows an admin's save; a boss's
+// keeps the form's own, whatever it sent. Otherwise a boss could open an
+// admin-only form's answers by saving it as 'boss' first.
+function forms_save($body, $level) {
   $title = $body['title'] ?? '';
   $description = $body['description'] ?? '';
   $status = $body['status'] ?? 'closed';
@@ -3820,12 +3828,12 @@ function forms_save($body) {
   //   hiddenColumns  only forms_delete_column writes it; dropping it would
   //                  bring an erased column back into view
   $definition = forms_mutate($formDir . '/definition.json', [],
-    function ($live) use ($title, $description, $status, $visibility, $deadline, $productionYear, $fromTemplateId, $fields, $sections, $now) {
+    function ($live) use ($title, $description, $status, $visibility, $level, $deadline, $productionYear, $fromTemplateId, $fields, $sections, $now) {
       return [
         'title' => trim($title),
         'description' => $description,
         'status' => $status,
-        'visibility' => $visibility,
+        'visibility' => $level === 'admin' ? $visibility : forms_visibility($live),
         'deadline' => $deadline,
         'productionYear' => $productionYear,
         'fromTemplateId' => $fromTemplateId,
@@ -4037,7 +4045,7 @@ function handle_forms($action, $body, $level) {
     case 'forms_submit':     return forms_submit($body);
     case 'forms_admin_list': return forms_admin_list($body);
     case 'forms_admin_read': return forms_admin_read($body, $level);
-    case 'forms_save':       return forms_save($body);
+    case 'forms_save':       return forms_save($body, $level);
     case 'forms_reorder':    return forms_reorder($body);
     case 'forms_delete':     return forms_delete($body);
     case 'forms_delete_response': return forms_delete_response($body);
@@ -4541,7 +4549,9 @@ function faelles_delete_row($body) {
 // Disconnecting only clears `connection` — rows already synced in stay,
 // since deleting them would be a surprising side effect of what reads as
 // a purely forward-looking "stop syncing" action.
-function faelles_save_connection($body) {
+// A form whose answers only admins may see (Synlighed) can only be connected
+// by an admin: the sync copies two of its fields into a sheet everyone reads.
+function faelles_save_connection($body, $level) {
   $clean = faelles_validate_connection($body);
   if ($clean === null) respond(400, ['error' => 'invalid_shape']);
 
@@ -4552,6 +4562,11 @@ function faelles_save_connection($body) {
       return $doc;
     });
     respond(200, ['ok' => true, 'connection' => null, 'rows' => faelles_rows_for_json($doc['rows']), 'updatedAt' => $doc['updatedAt']]);
+  }
+
+  $form = forms_load(forms_form_dir($clean['connection']['formId']) . '/definition.json', null);
+  if ($level !== 'admin' && is_array($form) && forms_visibility($form) === 'admin') {
+    respond(403, ['error' => 'insufficient_level']);
   }
 
   $doc = faelles_mutate(function ($doc) use ($clean) {
@@ -4810,7 +4825,7 @@ function handle_faelles($action, $body, $level) {
     case 'faelles_summary':         return faelles_summary($body);
     case 'faelles_upsert_row':      return faelles_upsert_row($body, $level);
     case 'faelles_delete_row':      return faelles_delete_row($body);
-    case 'faelles_save_connection': return faelles_save_connection($body);
+    case 'faelles_save_connection': return faelles_save_connection($body, $level);
     case 'faelles_set_attendance_mode': return faelles_set_attendance_mode($body);
     case 'faelles_set_notice':      return faelles_set_notice($body);
     case 'faelles_save_column_widths': return faelles_save_column_widths($body);

@@ -1328,7 +1328,9 @@ async function faellesOpenConnectModal(root) {
     error.textContent = listResult.message || 'Kunne ikke hente formularer.';
     return;
   }
-  const forms = listResult.data.forms || [];
+  // Forms with Synlighed "Koordinatorer" can only be connected by an admin
+  // (the server refuses too): the sheet would show answers a boss can't see.
+  const forms = (listResult.data.forms || []).filter((f) => f.visibility !== 'admin' || siteHasLevel('admin'));
   if (forms.length === 0) {
     form.appendChild(el('p', 'faelles-summary-note', 'Ingen formularer fundet.'));
     return;

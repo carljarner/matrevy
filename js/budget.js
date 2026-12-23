@@ -407,7 +407,7 @@ function budgetReceiptIconBtn(file) {
 }
 
 // ── Admin: management view ───────────────────────────────────
-let budgetState = { requests: [], expenses: [], budget: { planned: {}, income: [] }, categories: { expense: [], income: [] } };
+let budgetState = { requests: [], expenses: [], lastN: {}, budget: { planned: {}, income: [] }, categories: { expense: [], income: [] } };
 let budgetPaidFilter = 'alle';
 let budgetPaidExpanded = false;
 const BUDGET_PAID_PAGE_SIZE = 10;
@@ -581,6 +581,7 @@ async function loadAndRenderAdmin(root, { showLoading = true } = {}) {
 
   budgetState.requests = (data.requests && data.requests.requests) || [];
   budgetState.expenses = (data.expenses && data.expenses.expenses) || [];
+  budgetState.lastN = (data.expenses && data.expenses.lastN) || {};
   const b = data.budget || {};
   budgetState.budget = {
     planned: (b.planned && typeof b.planned === 'object') ? b.planned : {},
@@ -2945,12 +2946,13 @@ function openExpenseEditModal(root, exp) {
     return categorySelect.value !== exp.category;
   }
 
-  // The bilag the expense would get in the chosen category: max n there + 1,
-  // as the server computes it (deleted expenses keep their number too).
+  // The bilag the expense would get in the chosen category: one more than the
+  // highest ever used there, as the server computes it (budget_next_n_in;
+  // lastN holds the numbers of expenses that have left the category).
   function previewBilag(key) {
     const def = budgetState.categories.expense.find((c) => c.key === key);
     const abbrev = (def && def.abbrev) || key;
-    let maxN = 0;
+    let maxN = Number(budgetState.lastN[key]) || 0;
     budgetState.expenses.forEach((x) => {
       if (x.category === key && Number(x.n) > maxN) maxN = Number(x.n);
     });
