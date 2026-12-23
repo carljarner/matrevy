@@ -1606,17 +1606,15 @@ function handle_budget($action, $body) {
 // out there, so a number is never used for two receipts. The highest is
 // among the category's expenses or, when that one has left it (removed for
 // good, or moved to another category), in expenses.json's `lastN`
-// ({category: n}, see budget_keep_n). ↔ previewBilag in js/budget.js.
-function budget_next_n_in($json, $category) {
+// ({category: n}, see budget_keep_n). $json is that document, read under its
+// lock: a number read before the lock could also be given to an expense
+// saved in the meantime. ↔ previewBilag in js/budget.js.
+function budget_next_n($json, $category) {
   $maxN = (int) ($json['lastN'][$category] ?? 0);
   foreach ($json['expenses'] ?? [] as $e) {
     if (($e['category'] ?? null) === $category) $maxN = max($maxN, (int) ($e['n'] ?? 0));
   }
   return $maxN + 1;
-}
-
-function budget_next_n($budgetId, $category) {
-  return budget_next_n_in(budget_load($budgetId, 'expenses.json', ['expenses' => []]), $category);
 }
 
 // Remembers the number of an expense that is about to leave its category.
@@ -1625,6 +1623,31 @@ function budget_keep_n($json, $expense) {
   if (!is_string($category)) return $json;
   $json['lastN'][$category] = max((int) ($json['lastN'][$category] ?? 0), (int) ($expense['n'] ?? 0));
   return $json;
+}
+
+// Adds a paid expense and returns it with its `n`, `bilag` and
+// `receiptFile`. Shared by budget_approve and budget_expense_add.
+// $placeReceipt gets the bilag, puts the receipt in place under that name
+// and returns the file name ('' = none); $undoReceipt gets the file name if
+// the expense couldn't be saved after all.
+function budget_add_expense($budgetId, $abbrev, $expense, $placeReceipt, $undoReceipt) {
+  $receiptFile = '';
+  try {
+    budget_mutate($budgetId, 'expenses.json', ['expenses' => []],
+      function ($json) use ($abbrev, $placeReceipt, &$expense, &$receiptFile) {
+        if (!isset($json['expenses']) || !is_array($json['expenses'])) $json['expenses'] = [];
+        $expense['n'] = budget_next_n($json, $expense['category']);
+        $expense['bilag'] = $abbrev . '_' . $expense['n'];
+        $receiptFile = $placeReceipt($expense['bilag']);
+        $expense['receiptFile'] = $receiptFile;
+        $json['expenses'][] = $expense;
+        return $json;
+      });
+  } catch (StoreError $e) {
+    if ($receiptFile !== '') $undoReceipt($receiptFile);
+    throw $e;
+  }
+  return $expense;
 }
 
 // Revyst appends ONE reimbursement request (+ its receipt). The client never
@@ -1863,26 +1886,11 @@ function budget_expense_from_request($budgetId, $found, $paidBy, $transfer, $set
     $subBreakdown = $result['breakdown'];
   }
 
-  $n = budget_next_n($budgetId, $category);
-  $abbrev = budget_category_abbrev($categories, $category);
-
-  // Rename the receipt pending/<id>.<ext> → <abbrev>_<n>.<ext> (best-effort)
-  // — ext follows whatever the pending file actually is (jpg or pdf), never
-  // hardcoded, so a PDF receipt doesn't get silently renamed to .jpg.
-  $receiptsDir = budget_receipts_dir($budgetId);
-  $oldPath = $receiptsDir . '/' . ($found['receiptFile'] ?? '');
-  $newRel = '';
-  if (preg_match(budget_receipt_re(), $found['receiptFile'] ?? '') && is_file($oldPath)) {
-    $ext = strtolower(pathinfo($found['receiptFile'], PATHINFO_EXTENSION));
-    $receiptFile = $abbrev . '_' . $n . '.' . $ext;
-    if (@rename($oldPath, $receiptsDir . '/' . $receiptFile)) $newRel = $receiptFile;
-  }
-
   $expense = [
     'id'          => $found['id'],
     'category'    => $category,
-    'n'           => $n,
-    'bilag'       => $abbrev . '_' . $n,
+    'n'           => null, // these two and receiptFile: budget_add_expense
+    'bilag'       => null,
     'amount'      => $found['amount'],
     'date'        => $date,
     'paidBy'      => trim($paidBy),
@@ -1891,7 +1899,7 @@ function budget_expense_from_request($budgetId, $found, $paidBy, $transfer, $set
     'comment'     => $found['comment'] ?? '',
     'name'        => $found['name'] ?? '',
     'phone'       => $found['phone'] ?? '',
-    'receiptFile' => $newRel,
+    'receiptFile' => '',
     'approvedAt'  => date('c'),
     // null for every non-Stregnskab expense — see stregComputeIndkobByKey
     // client-side, which sums this across expenses.json to derive "Indkøb".
@@ -1901,17 +1909,20 @@ function budget_expense_from_request($budgetId, $found, $paidBy, $transfer, $set
     // expenses.json to derive each subcategory's own Brugt/Rest.
     'subBreakdown' => $subBreakdown,
   ];
-  try {
-    budget_mutate($budgetId, 'expenses.json', ['expenses' => []], function ($json) use ($expense) {
-      if (!isset($json['expenses']) || !is_array($json['expenses'])) $json['expenses'] = [];
-      $json['expenses'][] = $expense;
-      return $json;
+  // Rename the receipt pending/<id>.<ext> → <abbrev>_<n>.<ext> (best-effort)
+  // — ext follows whatever the pending file actually is (jpg or pdf), never
+  // hardcoded, so a PDF receipt doesn't get silently renamed to .jpg.
+  $receiptsDir = budget_receipts_dir($budgetId);
+  $oldPath = $receiptsDir . '/' . ($found['receiptFile'] ?? '');
+  return budget_add_expense($budgetId, budget_category_abbrev($categories, $category), $expense,
+    function ($bilag) use ($found, $receiptsDir, $oldPath) {
+      if (!preg_match(budget_receipt_re(), $found['receiptFile'] ?? '') || !is_file($oldPath)) return '';
+      $receiptFile = $bilag . '.' . strtolower(pathinfo($found['receiptFile'], PATHINFO_EXTENSION));
+      return @rename($oldPath, $receiptsDir . '/' . $receiptFile) ? $receiptFile : '';
+    },
+    function ($receiptFile) use ($receiptsDir, $oldPath) {
+      @rename($receiptsDir . '/' . $receiptFile, $oldPath);
     });
-  } catch (StoreError $e) {
-    if ($newRel !== '') @rename($receiptsDir . '/' . $newRel, $oldPath);
-    throw $e;
-  }
-  return $expense;
 }
 
 // Admin: reject/delete a pending request and its receipt. $body['budgetId']
@@ -2062,26 +2073,15 @@ function budget_expense_add($body) {
     $subBreakdown = $result['breakdown'];
   }
 
-  $id = dechex(time()) . bin2hex(random_bytes(4));
-  $n = budget_next_n($budgetId, $category);
-  $abbrev = budget_category_abbrev($categories, $category);
-
-  $receiptRel = '';
-  if ($receipt !== '') {
-    $raw = budget_decode_receipt($receipt);
-    $ext = budget_receipt_ext($body);
-    $receiptsDir = budget_receipts_dir($budgetId);
-    $receiptRel = $abbrev . '_' . $n . '.' . $ext;
-    if (@file_put_contents($receiptsDir . '/' . $receiptRel, $raw) === false) {
-      respond(500, ['error' => 'budget_storage_unavailable']);
-    }
-  }
+  $raw = $receipt === '' ? null : budget_decode_receipt($receipt);
+  $ext = $raw === null ? '' : budget_receipt_ext($body);
+  $receiptsDir = budget_receipts_dir($budgetId);
 
   $expense = [
-    'id'          => $id,
+    'id'          => dechex(time()) . bin2hex(random_bytes(4)),
     'category'    => $category,
-    'n'           => $n,
-    'bilag'       => $abbrev . '_' . $n,
+    'n'           => null, // these two and receiptFile: budget_add_expense
+    'bilag'       => null,
     'amount'      => round((float) $amount, 2),
     'date'        => $date,
     'paidBy'      => trim($paidBy),
@@ -2090,21 +2090,24 @@ function budget_expense_add($body) {
     'comment'     => trim($comment),
     'name'        => trim($name),
     'phone'       => trim($phone),
-    'receiptFile' => $receiptRel,
+    'receiptFile' => '',
     'approvedAt'  => date('c'),
     'stregBreakdown' => $stregBreakdown,
     'subBreakdown' => $subBreakdown,
   ];
-  try {
-    budget_mutate($budgetId, 'expenses.json', ['expenses' => []], function ($json) use ($expense) {
-      if (!isset($json['expenses']) || !is_array($json['expenses'])) $json['expenses'] = [];
-      $json['expenses'][] = $expense;
-      return $json;
+  $expense = budget_add_expense($budgetId, budget_category_abbrev($categories, $category), $expense,
+    function ($bilag) use ($receiptsDir, $raw, $ext) {
+      if ($raw === null) return '';
+      $receiptFile = $bilag . '.' . $ext;
+      if (@file_put_contents($receiptsDir . '/' . $receiptFile, $raw) === false) {
+        @unlink($receiptsDir . '/' . $receiptFile);
+        throw new StoreError('budget_storage_unavailable');
+      }
+      return $receiptFile;
+    },
+    function ($receiptFile) use ($receiptsDir) {
+      @unlink($receiptsDir . '/' . $receiptFile); // nothing points at it
     });
-  } catch (StoreError $e) {
-    if ($receiptRel !== '') @unlink($receiptsDir . '/' . $receiptRel); // nothing points at it
-    throw $e;
-  }
   respond(200, ['ok' => true, 'expense' => $expense]);
 }
 
@@ -2232,7 +2235,7 @@ function budget_expense_update($body) {
         // edit would silently not persist (handler still returns ok:true).
         $expenses = $json['expenses'] ?? [];
         // The new category's next bilag number, computed under the lock.
-        $newN = $categoryChanged ? budget_next_n_in($json, $newCategory) : null;
+        $newN = $categoryChanged ? budget_next_n($json, $newCategory) : null;
         foreach ($expenses as &$e) {
           if (($e['id'] ?? null) === $id) {
             if ($categoryChanged) {

@@ -2947,7 +2947,7 @@ function openExpenseEditModal(root, exp) {
   }
 
   // The bilag the expense would get in the chosen category: one more than the
-  // highest ever used there, as the server computes it (budget_next_n_in;
+  // highest ever used there, as the server computes it (budget_next_n;
   // lastN holds the numbers of expenses that have left the category).
   function previewBilag(key) {
     const def = budgetState.categories.expense.find((c) => c.key === key);
