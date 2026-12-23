@@ -1132,6 +1132,20 @@
   margin: 0.4rem 0 0;
 }
 
+.koord-guide-list {
+  margin: 0.4rem 0 0;
+  padding-left: 1.25rem;
+  color: var(--text-muted);
+}
+
+.koord-guide-list strong {
+  color: var(--text);
+}
+
+.koord-guide-list li + li {
+  margin-top: 0.3rem;
+}
+
 /* --- Tjeklister & Fællesbeskeder: Google Keep-style notes in two columns
    (Fællesbeskeder | Tjekliste), each note a tinted tile with a title, a
    text or checklist body and a hover-revealed tool row. */

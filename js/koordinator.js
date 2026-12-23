@@ -621,7 +621,7 @@ async function koordStartNewYear(newFolder, productionName, productionYear, onPr
 }
 
 // ── Guide til Arkivering ─────────────────────────────────────
-// Four sections: Teknikken and Manus each end in a "Klar til arkivering"
+// Four steps and a checklist: Teknikken and Manus each end in a "Klar til arkivering"
 // toggle (config.json's archiveReadyTeknik/archiveReadyManus, shared by every
 // admin), and Afslut only unlocks once both are on, since Afslut deletes
 // every file in Teknikken. Re-rendered in place whenever a toggle flips.
@@ -635,6 +635,21 @@ const KOORD_READY_CONFIRM = {
     text: 'Jeg bekræfter, at alle rettelser er lavet i Manus, og at PDF\'erne er genereret med den endelige version.',
   },
 };
+
+// What neither Afslut nor Ny Revy changes, so it's still last year's. Plain
+// text on purpose (nothing to tick off is saved). `href` = a SITE_PAGES page;
+// without one it's on this page.
+const KOORD_NEW_REVY_CHECKLIST = [
+  { name: 'Adgangskoder', text: 'skift dem for satyr, revyst og boss på kortet her på siden.' },
+  { name: 'Budget', text: 'opret det nye budget, og vælg det som aktivt, på kortet her på siden.' },
+  { name: 'Masterplan', text: 'opret en plan for det nye år på fanen her på siden.' },
+  { name: 'Forside', href: 'index', text: 'ret bosserne, og slet gamle opslag.' },
+  { name: 'Kalender', href: 'kalender', text: 'tilføj de nye datoer, og ret Revyperiode og Revyugen.' },
+  { name: 'Formularer', href: 'forms', text: 'luk sidste års formularer, og lav de nye. Forbind derefter Fravær og Fællesspisning til dem.' },
+  { name: 'Manus', href: 'manus', text: 'ret Medvirkende, Ordliste og QR-koder på fanen Program. QR-koden til sangene skal pege på den nye revys mappe.' },
+  { name: 'Program', href: 'program', text: 'slet sidste års tekst.' },
+  { name: 'Bandet', href: 'band', text: 'tjek, at "Aktiv mappe" nederst på siden er den nye revy.' },
+];
 
 function renderKoordGuide() {
   const container = document.getElementById('koord-guide-body');
@@ -686,6 +701,18 @@ function renderKoordGuide() {
     'og uploade til Teknikken.'));
   // Only once the previous revy is closed (no active production folder).
   container.appendChild(koordGuideButton('Ny Revy', !!folder, () => openStartNewYearModal(folder)));
+
+  container.appendChild(el('h3', 'koord-step-heading', 'Tjekliste efter Ny Revy'));
+  container.appendChild(el('p', null, 'Disse ting følger med fra sidste revy og skal rettes i hånden:'));
+  const list = el('ul', 'koord-guide-list');
+  for (const { name, href, text } of KOORD_NEW_REVY_CHECKLIST) {
+    const item = el('li');
+    const label = el(href ? 'a' : 'strong', null, name);
+    if (href) label.href = sitePageUrl({ href });
+    item.append(label, `: ${text}`);
+    list.appendChild(item);
+  }
+  container.appendChild(list);
 }
 
 // "<label>: <time>" from a file's Last-Modified (siteFileStatus; on the
