@@ -77,11 +77,13 @@ archive_sync() {
   # Both restricted views are rebuilt from scratch and every .tex in them
   # goes through redact_tex, so nothing an earlier sync pushed lingers.
   # anonym/ itself is never mirrored.
-  # Whatever the view, the combined PDFs (manuskripter/ and the top-level
-  # *.pdf) stay out until the revy is closed: every PDF build rewrites all of
-  # them, and git keeps each version forever (they were over 90% of what
-  # MatRevy 2026 added to the repo). The scenes' own PDFs are small, and the
-  # printed programme's QR code points at songs/, so those are mirrored.
+  # Whatever the view, the combined PDFs (the top-level *.pdf) stay out until
+  # the revy is closed: every PDF build rewrites all of them, and git keeps
+  # each version forever. manuskripter/ (one PDF per actor, with their name)
+  # is never mirrored, for any year: it's only of use to the actor during the
+  # revy, and it was most of what MatRevy 2026 added to the repo. The scenes'
+  # own PDFs are small, and the printed programme's QR code points at songs/,
+  # so those are always mirrored.
   # A config that can't be read stops the sync: guessing could publish a
   # hidden manus.
   local view_mode current
@@ -138,9 +140,8 @@ archive_sync() {
       fi
       [ -d "$view" ] && { redact_tex "$view" || return 1; }
     fi
-    if [ -n "$current" ]; then
-      rm -rf "$repo/archive/$current/manuskripter" "$repo/archive/$current"/*.pdf || return 1
-    fi
+    rm -rf "$repo/archive"/*/manuskripter || return 1
+    if [ -n "$current" ]; then rm -f "$repo/archive/$current"/*.pdf || return 1; fi
     git -C "$repo" add -A archive || return 1
     if git -C "$repo" diff --cached --quiet; then
       log "archive sync: no changes"
