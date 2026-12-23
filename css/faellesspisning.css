@@ -154,6 +154,13 @@
   text-align: right;
 }
 
+/* A label and its date on one line. */
+.faelles-period-date {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
 /* As wide as its text, beside the label (.site-toolbar-control). */
 .faelles-boss-select {
   flex: 0 0 auto;

@@ -512,7 +512,7 @@ function rekvisitAddDays(iso, n) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-// Copy of faellesCurrentHalfYearRange().
+// Same as koordinator.js's koordLokHalfYearRange().
 function rekvisitCurrentHalfYearRange() {
   const today = todayIso();
   const year = today.slice(0, 4);

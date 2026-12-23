@@ -307,8 +307,10 @@ $FAELLES_ACTIONS = [
   'faelles_add_day'         => 'boss',   // add a Fællesspisning-only day column (never the public `calendar` resource)
   'faelles_delete_day'      => 'boss',   // remove one — the only way to correct a mistaken add
   'faelles_hide_day'        => 'boss',   // hide a real calendar-sourced day column from this sheet only — the event itself is untouched
+  'faelles_set_period'      => 'boss',   // which dates the day columns are taken from Kalender for (endDate null = no end)
   'faelles_set_close_time'  => 'admin',  // the time a day column closes on its own date (non-admins can't change a closed day)
   'faelles_set_egenbetaling' => 'admin', // the total split over every meal; shown per person on Budget's Stregregnskab, never on this page
+  'faelles_archive'         => 'admin',  // Afslut revyen: save the food shares on the active budget, then empty the sheet
 ];
 if (isset($FAELLES_ACTIONS[$action])) {
   if ($LEVEL_RANK[$level] < $LEVEL_RANK[$FAELLES_ACTIONS[$action]]) {
@@ -2648,6 +2650,7 @@ function streg_read($body) {
     'categories' => streg_categories($doc),
     'rows'       => $doc['rows'] ?? [],
     'connection' => $doc['connection'] ?? null,
+    'mad'        => $doc['mad'] ?? null, // food shares saved by faelles_archive
     'updatedAt'  => $doc['updatedAt'] ?? null,
   ]);
 }
@@ -3963,6 +3966,23 @@ function faelles_extra_days($doc) {
   return (isset($doc['extraDays']) && is_array($doc['extraDays'])) ? $doc['extraDays'] : [];
 }
 
+// The dates Kalender's days are taken from (Boss Box -> Periode). Kalender
+// keeps every past revy's days, so the sheet needs a start; the end is
+// optional (null). Afslut revyen (faelles_archive) starts the next sheet the
+// day after it, with no end. Extra days aren't limited by it: they were added
+// to this sheet by hand and go when it's emptied. The fallbacks are the 2026
+// sheet's, which was made before the period was stored.
+function faelles_start_date($doc) {
+  $d = $doc['startDate'] ?? null;
+  return (is_string($d) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $d) === 1) ? $d : '2026-07-01';
+}
+
+function faelles_end_date($doc) {
+  if (!array_key_exists('endDate', $doc)) return isset($doc['startDate']) ? null : '2026-12-31';
+  $d = $doc['endDate'];
+  return (is_string($d) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $d) === 1) ? $d : null;
+}
+
 // Ids of calendar-sourced day columns hidden from this sheet only — the
 // real data/calendar.json event is never touched (see faelles_hide_day).
 function faelles_hidden_days($doc) {
@@ -4217,7 +4237,7 @@ function faelles_maybe_sync($doc) {
 function faelles_read($body) {
   $doc = faelles_load();
   $doc = faelles_maybe_sync($doc);
-  respond(200, ['ok' => true, 'rows' => faelles_rows_for_json($doc['rows']), 'connection' => $doc['connection'], 'extraDays' => faelles_extra_days($doc), 'hiddenDays' => faelles_hidden_days($doc), 'attendanceMode' => faelles_attendance_mode($doc), 'notice' => faelles_notice($doc), 'subNotice' => faelles_sub_notice($doc), 'closeTime' => faelles_close_time($doc), 'columnWidths' => faelles_column_widths($doc), 'egenbetaling' => faelles_egenbetaling($doc), 'updatedAt' => $doc['updatedAt']]);
+  respond(200, ['ok' => true, 'rows' => faelles_rows_for_json($doc['rows']), 'connection' => $doc['connection'], 'extraDays' => faelles_extra_days($doc), 'hiddenDays' => faelles_hidden_days($doc), 'startDate' => faelles_start_date($doc), 'endDate' => faelles_end_date($doc), 'attendanceMode' => faelles_attendance_mode($doc), 'notice' => faelles_notice($doc), 'subNotice' => faelles_sub_notice($doc), 'closeTime' => faelles_close_time($doc), 'columnWidths' => faelles_column_widths($doc), 'egenbetaling' => faelles_egenbetaling($doc), 'updatedAt' => $doc['updatedAt']]);
 }
 
 // Satyr: the same document as faelles_read, but every row stripped to what
@@ -4236,7 +4256,7 @@ function faelles_summary($body) {
       'answers' => ['madforbehold' => is_string($answers['madforbehold'] ?? null) ? $answers['madforbehold'] : ''],
     ];
   }, $doc['rows']);
-  respond(200, ['ok' => true, 'rows' => faelles_rows_for_json($rows), 'extraDays' => faelles_extra_days($doc), 'hiddenDays' => faelles_hidden_days($doc), 'notice' => faelles_notice($doc), 'subNotice' => faelles_sub_notice($doc), 'closeTime' => faelles_close_time($doc)]);
+  respond(200, ['ok' => true, 'rows' => faelles_rows_for_json($rows), 'extraDays' => faelles_extra_days($doc), 'hiddenDays' => faelles_hidden_days($doc), 'startDate' => faelles_start_date($doc), 'endDate' => faelles_end_date($doc), 'notice' => faelles_notice($doc), 'subNotice' => faelles_sub_notice($doc), 'closeTime' => faelles_close_time($doc)]);
 }
 
 // Create (no rowId; boss, checked at dispatch) or update (rowId given;
@@ -4378,6 +4398,26 @@ function faelles_set_notice($body) {
   respond(200, ['ok' => true, 'notice' => faelles_notice($doc), 'subNotice' => faelles_sub_notice($doc), 'updatedAt' => $doc['updatedAt']]);
 }
 
+// Boss: {startDate, endDate|null}, both ISO dates.
+function faelles_set_period($body) {
+  $start = $body['startDate'] ?? null;
+  $end = $body['endDate'] ?? null;
+  foreach ([$start, $end] as $i => $d) {
+    if ($i === 1 && $d === null) continue;
+    if (!is_string($d) || preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $d, $m) !== 1 || !checkdate((int) $m[2], (int) $m[3], (int) $m[1])) {
+      respond(400, ['error' => 'invalid_shape']);
+    }
+  }
+  if ($end !== null && $end < $start) respond(400, ['error' => 'end_before_start']);
+  $doc = faelles_mutate(function ($doc) use ($start, $end) {
+    $doc['startDate'] = $start;
+    $doc['endDate'] = $end;
+    $doc['updatedAt'] = date('c');
+    return $doc;
+  });
+  respond(200, ['ok' => true, 'startDate' => faelles_start_date($doc), 'endDate' => faelles_end_date($doc), 'updatedAt' => $doc['updatedAt']]);
+}
+
 // Admin: sets the time a day column closes on its own date (see
 // faelles_close_time). The reply's notice follows it while never set.
 function faelles_set_close_time($body) {
@@ -4481,6 +4521,91 @@ function faelles_hide_day($body) {
   respond(200, ['ok' => true, 'hiddenDays' => $doc['hiddenDays'], 'updatedAt' => $doc['updatedAt']]);
 }
 
+// The Egenbetaling as it stands, for faelles_archive: {egenbetaling, startDate,
+// people: [{navn, source?, meals}]}, or null when there's nothing to split.
+// Same day columns and default attendance as faellesspisning.js/budget.js
+// (stregMadColumns/stregMadIsChecked, keep in sync), except that it stops at
+// today: the revy is over, so a later day in Kalender is the next one's.
+function faelles_mad_snapshot($doc) {
+  $total = faelles_egenbetaling($doc);
+  if ($total <= 0) return null;
+
+  $idsByDate = [];
+  foreach (faelles_extra_days($doc) as $d) {
+    if (isset($d['id'], $d['date'])) $idsByDate[$d['date']]['extra'][] = (string) $d['id'];
+  }
+  // Without the calendar every share would be wrong, and the sheet is about
+  // to be emptied, so stop rather than guess.
+  $raw = @file_get_contents(rtrim(SITE_DATA_DIR, '/') . '/data/calendar.json');
+  $events = is_string($raw) ? json_decode($raw, true) : null;
+  if (is_array($events) && isset($events['events']) && is_array($events['events'])) $events = $events['events'];
+  if (!is_array($events)) respond(500, ['error' => 'calendar_unavailable']);
+  $hidden = array_map('strval', faelles_hidden_days($doc));
+  $start = faelles_start_date($doc);
+  $end = faelles_end_date($doc);
+  foreach ($events as $ev) {
+    if (!is_array($ev) || !isset($ev['id'], $ev['date']) || !in_array($ev['category'] ?? '', ['ove', 'forestilling'], true)) continue;
+    if ($ev['date'] < $start || ($end !== null && $ev['date'] > $end)) continue;
+    if (!in_array((string) $ev['id'], $hidden, true)) $idsByDate[$ev['date']]['calendar'][] = (string) $ev['id'];
+  }
+
+  $today = date('Y-m-d');
+
+  $people = [];
+  foreach (($doc['rows'] ?? []) as $row) {
+    $overrides = is_array($row['dayOverrides'] ?? null) ? $row['dayOverrides'] : [];
+    $joined = is_string($row['createdAt'] ?? null) && $row['createdAt'] !== '' ? substr($row['createdAt'], 0, 10) : $today;
+    $meals = 0;
+    foreach ($idsByDate as $date => $ids) {
+      if ($date > $today) continue;
+      $checked = ($row['attendanceMode'] ?? null) !== 'in' && $date >= $joined;
+      // The first id with an override decides, Kalender's before the extra days.
+      foreach (array_merge($ids['calendar'] ?? [], $ids['extra'] ?? []) as $id) {
+        if (array_key_exists($id, $overrides)) { $checked = (bool) $overrides[$id]; break; }
+      }
+      if ($checked) $meals++;
+    }
+    if ($meals === 0) continue;
+    $person = ['navn' => (string) ($row['answers']['navn'] ?? ''), 'meals' => $meals];
+    if (isset($row['source'])) $person['source'] = $row['source'];
+    $people[] = $person;
+  }
+  return $people ? ['egenbetaling' => $total, 'startDate' => $start, 'people' => $people, 'savedAt' => date('c')] : null;
+}
+
+// Koordinator's Afslut revyen. Saves what everyone owes for food on the
+// active budget (streg.json's `mad`, names and meal counts only), then empties the
+// sheet (rows, form, extra/hidden days and Egenbetaling) and starts it over
+// from tomorrow, so this revy's days are gone too. The page's own
+// settings (texts, closing time, default attendance, column widths) stay.
+// Both happen under the sheet's lock and the budget is written first, so a
+// failure there leaves the sheet untouched. Idempotent: an empty sheet has no
+// Egenbetaling, so a re-run never overwrites the saved shares.
+function faelles_archive() {
+  faelles_maybe_sync(faelles_load());
+  $saved = null;
+  faelles_mutate(function ($doc) use (&$saved) {
+    $mad = faelles_mad_snapshot($doc);
+    if ($mad !== null) {
+      $years = budget_load_years();
+      $budgetId = $years['activeBudgetId'] ?? null;
+      if (!budget_valid_budget_id($budgetId, $years)) respond(409, ['error' => 'no_active_budget']);
+      budget_mutate($budgetId, 'streg.json', streg_default_doc(), function ($json) use ($mad) {
+        // Another revy's shares: the active budget was never switched.
+        if (isset($json['mad']['startDate']) && $json['mad']['startDate'] !== $mad['startDate']) {
+          respond(409, ['error' => 'mad_already_saved']);
+        }
+        $json['mad'] = $mad;
+        return $json;
+      });
+      $saved = $budgetId;
+    }
+    $kept = array_intersect_key($doc, array_flip(['notice', 'subNotice', 'closeTime', 'attendanceMode', 'columnWidths']));
+    return array_merge(faelles_default_doc(), $kept, ['startDate' => date('Y-m-d', strtotime('+1 day')), 'endDate' => null, 'updatedAt' => date('c')]);
+  });
+  respond(200, ['ok' => true, 'budgetId' => $saved]);
+}
+
 function handle_faelles($action, $body, $level) {
   switch ($action) {
     case 'faelles_read':            return faelles_read($body);
@@ -4494,8 +4619,10 @@ function handle_faelles($action, $body, $level) {
     case 'faelles_add_day':         return faelles_add_day($body);
     case 'faelles_delete_day':      return faelles_delete_day($body);
     case 'faelles_hide_day':        return faelles_hide_day($body);
+    case 'faelles_set_period':      return faelles_set_period($body);
     case 'faelles_set_close_time':  return faelles_set_close_time($body);
     case 'faelles_set_egenbetaling': return faelles_set_egenbetaling($body);
+    case 'faelles_archive':         return faelles_archive();
   }
   respond(400, ['error' => 'unknown_action']);
 }

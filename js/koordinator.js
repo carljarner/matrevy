@@ -472,6 +472,20 @@ async function koordCloseYear({ closingFolder, closingName, closingYear }, onPro
   const castUpload = await siteUploadFile(`archive/${closingFolder}/snapshot/cast.json`, koordTextToBase64(castText));
   if (!castUpload.ok) throw new Error(castUpload.message || 'Kunne ikke gemme snapshot af cast.json.');
 
+  // First of the steps that delete anything, since it's the one that can
+  // refuse (no active budget to save the amounts on).
+  onProgress('Gemmer mad-beløbene i budgettet og nulstiller Fællesspisning...');
+  const faellesRes = await koordBudgetApi('faelles_archive', {});
+  if (!faellesRes.ok) {
+    if (faellesRes.error === 'no_active_budget') {
+      throw new Error('Der er intet aktivt budget at gemme Fællesspisnings egenbetaling i. Vælg revyens budget under Budget, og prøv igen.');
+    }
+    if (faellesRes.error === 'mad_already_saved') {
+      throw new Error('Det aktive budget har allerede mad-beløb fra en tidligere revy. Vælg denne revys budget under Budget, og prøv igen.');
+    }
+    throw new Error(faellesRes.message || 'Kunne ikke nulstille Fællesspisning.');
+  }
+
   onProgress('Sletter alle filer i Teknikken...');
   const teknikRes = await koordBudgetApi('teknik_clear_all', {});
   if (!teknikRes.ok) throw new Error(teknikRes.message || 'Kunne ikke slette filerne i Teknikken.');
@@ -655,7 +669,8 @@ function renderKoordGuide() {
     'Gemmer et snapshot af scener og rollebesætning i arkivet, nulstiller Manus (scener, rollebesætning og indsendte ' +
     'manuskripter), sletter alle filer i Teknikken og Lydfiler, samler årets fællesbeskeder og tjeklister i en sammenfoldet sektion ' +
     'for revyen, gemmer årets lokalebooking under revyen (lokalerne følger med til næste år), sletter de underskrevne ' +
-    'blanketter, nulstiller Fravær og dets formular og lukker den aktive produktionsmappe. Revyster kan derefter ikke ' +
+    'blanketter, nulstiller Fravær og dets formular, gemmer hver persons mad-beløb i det aktive budgets Stregregnskab, ' +
+    'nulstiller Fællesspisning og dens formular og lukker den aktive produktionsmappe. Revyster kan derefter ikke ' +
     'længere indsende manus eller uploade til teknikken. Revyen kan først afsluttes, når Teknikken og Manus er markeret ' +
     'som klar til arkivering ovenfor.'));
   const ready = config.archiveReadyTeknik === true && config.archiveReadyManus === true;
@@ -764,7 +779,17 @@ function openCloseYearModal(closingFolder) {
     `Dette gemmer et snapshot af den nuværende produktion ("${closingFolder}") i arkivet, nulstiller Manus (scener, rollebesætning, indsendte manuskripter) og lukker den aktive produktionsmappe. Revyster kan herefter ikke indsende manuskripter eller uploade til Teknikken, før en ny revy startes.`);
   form.appendChild(intro);
   form.appendChild(el('p', 'koord-modal-warning',
-    'Alle filer i Teknikken og Lydfiler og alle underskrevne blanketter slettes permanent, og Fravær nulstilles. Det kan ikke fortrydes.'));
+    'Alle filer i Teknikken og Lydfiler og alle underskrevne blanketter slettes permanent, og Fravær og Fællesspisning nulstilles. Det kan ikke fortrydes.'));
+  // Which budget that is matters: it may already be switched to next year's.
+  const budgetLine = el('p', 'koord-modal-intro', 'Mad-beløbene fra Fællesspisning gemmes i det aktive budget.');
+  form.appendChild(budgetLine);
+  koordBudgetApi('budget_read', {}).then((result) => {
+    if (!result.ok) return;
+    const active = (result.data.years || []).find((y) => y.budgetId === result.data.activeBudgetId);
+    budgetLine.textContent = active
+      ? `Mad-beløbene fra Fællesspisning gemmes i det aktive budget ("${active.label}").`
+      : 'Der er intet aktivt budget. Hvis Fællesspisning har en egenbetaling, skal du vælge revyens budget først.';
+  });
 
   const nameInput = document.createElement('input');
   nameInput.type = 'text';
@@ -2156,8 +2181,7 @@ function koordLokPaintSaveStatus() {
     koordLokAutosave.isBusy(), koordLokSaveError, Boolean(lokalerDraft) && lokalerIsDirty());
 }
 
-// Same rolling half-year as faellesspisning.js's faellesCurrentHalfYearRange
-// (duplicated — this page doesn't load that file): Jan–Jun or Jul–Dec of
+// The current rolling half-year: Jan–Jun or Jul–Dec of
 // today, so in the autumn it shows that year's revy.
 function koordLokHalfYearRange() {
   const today = todayIso();

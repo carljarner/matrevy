@@ -167,8 +167,8 @@ const FAELLES_FIELDS = [
 ];
 
 // ── Day columns: live CALENDAR_DATA events + this document's own private
-// "extra" days, minus whichever are hidden, narrowed to the current
-// rolling half-year ─────────────────────────────────────────────
+// "extra" days, minus whichever are hidden, from the sheet's
+// period ─────────────────────────────────────────────
 // The calendar half is never stored here — mirrors formsOptionsFromRehearsals
 // in js/forms.js, so it always reflects the current public calendar. A
 // local override (mirroring calendar.js's own calendarOverride) means a
@@ -185,22 +185,10 @@ const FAELLES_FIELDS = [
 // weekday-inclusive form) since the header needs many narrow columns —
 // matches the reference spreadsheet's own "8/11" style.
 //
-// Half-year window: Kalender never clears out a finished production's own
-// rehearsal/performance days, so without a cutoff this sheet would
-// accumulate every past production's columns forever. Rather than key off
-// `currentProductionFolder` (which only tracks one active production and
-// wouldn't naturally cover a jubilee revy running alongside a regular one),
-// the window is a plain rolling calendar half — H1 Jan-Jun or H2 Jul-Dec of
-// whichever half "today" falls in — recomputed fresh on every render, no
-// stored state. A jubilee production's rehearsals just need to fall in the
-// same half as the regular one to show up automatically, same as any other
-// production.
-function faellesCurrentHalfYearRange() {
-  const today = (typeof todayIso === 'function') ? todayIso() : new Date().toISOString().slice(0, 10);
-  const year = today.slice(0, 4);
-  const isH1 = Number(today.slice(5, 7)) <= 6;
-  return isH1 ? { start: `${year}-01-01`, end: `${year}-06-30` } : { start: `${year}-07-01`, end: `${year}-12-31` };
-}
+// Kalender never clears out a finished revy's own days, so its days are only
+// taken from the sheet's period (`startDate`/`endDate`, Boss Box -> Periode;
+// no end date = everything from the start on). Afslut revyen starts the next
+// period the day after it. Extra days always show, whatever the period.
 
 let faellesCalendarOverride = (typeof siteLoadOverride === 'function') ? siteLoadOverride('calendar') : null;
 
@@ -211,15 +199,14 @@ function faellesEffectiveCalendarEvents() {
 
 function faellesRehearsalColumns() {
   const hidden = (faellesState && faellesState.hiddenDays) || [];
-  const range = faellesCurrentHalfYearRange();
-  const inRange = (date) => date >= range.start && date <= range.end;
+  const { startDate = '', endDate = '' } = faellesState || {};
+  const inRange = (date) => date >= startDate && (!endDate || date <= endDate);
   const fromCalendar = faellesEffectiveCalendarEvents()
     .filter((ev) => ev.category === 'ove' || ev.category === 'forestilling')
     .filter((ev) => !hidden.includes(ev.id))
     .filter((ev) => inRange(ev.date))
     .map((ev) => ({ id: ev.id, date: ev.date, title: ev.title || '', extra: false }));
   const fromExtra = ((faellesState && faellesState.extraDays) || [])
-    .filter((d) => inRange(d.date))
     .map((d) => ({ id: d.id, date: d.date, title: d.title || '', extra: true }));
   // One meal a day: every source on the same date (several Kalender
   // events, an extra day) becomes one column. `id` is the first source's
@@ -428,6 +415,8 @@ async function faellesLoad(root) {
     connection: result.data.connection || null,
     extraDays: result.data.extraDays || [],
     hiddenDays: result.data.hiddenDays || [],
+    startDate: result.data.startDate || '',
+    endDate: result.data.endDate || '',
     attendanceMode: result.data.attendanceMode === 'in' ? 'in' : 'out',
     notice: typeof result.data.notice === 'string' ? result.data.notice : '',
     subNotice: typeof result.data.subNotice === 'string' ? result.data.subNotice : '',
@@ -528,6 +517,8 @@ async function faellesLoadSummary(root) {
     connection: null,
     extraDays: result.data.extraDays || [],
     hiddenDays: result.data.hiddenDays || [],
+    startDate: result.data.startDate || '',
+    endDate: result.data.endDate || '',
     attendanceMode: 'out',
     notice: typeof result.data.notice === 'string' ? result.data.notice : '',
     subNotice: typeof result.data.subNotice === 'string' ? result.data.subNotice : '',
@@ -754,9 +745,68 @@ function faellesBuildBossBox(root) {
   modeSection.appendChild(modeRow);
   body.appendChild(modeSection);
 
+  body.appendChild(faellesBuildPeriodSection(root));
   if (faellesIsAdmin()) body.appendChild(faellesBuildEgenbetalingSection());
 
   return card;
+}
+
+// ── Periode (boss, in the Boss Box) ───────────────────────────
+// Which dates the day columns are taken from Kalender for. Saved as soon as
+// a date is picked. A new sheet has no end date until one is picked.
+function faellesBuildPeriodSection(root) {
+  const section = el('div', 'faelles-boss-section');
+  section.appendChild(el('h3', null, 'Periode'));
+  section.appendChild(el('p', 'faelles-boss-hint',
+    'Øvedage og forestillinger i perioden hentes fra Kalenderen. Dage uden for perioden vises ikke og tæller ikke med i '
+    + 'egenbetalingen. Dage, der er tilføjet direkte i madarket, vises altid.'));
+  const startField = siteCreateDateField(faellesState.startDate);
+  const endField = siteCreateDateField(faellesState.endDate);
+  startField.setAttribute('aria-label', 'Startdato');
+  endField.setAttribute('aria-label', 'Slutdato');
+  // The field's own text has no year, and a period can cross New Year.
+  const paint = () => {
+    for (const [field, empty] of [[startField, 'Vælg dato'], [endField, 'Ingen slutdato']]) {
+      field.querySelector('.site-field-text').textContent = field.value ? formatDaDate(field.value) : empty;
+    }
+  };
+  const save = async (startDate, endDate) => {
+    const reset = () => {
+      startField.value = faellesState.startDate;
+      endField.value = faellesState.endDate;
+      paint();
+    };
+    if (startDate === faellesState.startDate && endDate === faellesState.endDate) return;
+    if (endDate && endDate < startDate) {
+      siteShowToast('Slutdatoen skal ligge efter startdatoen.');
+      reset();
+      return;
+    }
+    const result = await faellesApi('faelles_set_period', { startDate, endDate: endDate || null });
+    if (!result.ok) {
+      reset();
+      if (result.message) siteShowToast(result.message);
+      return;
+    }
+    faellesState.startDate = result.data.startDate;
+    faellesState.endDate = result.data.endDate || '';
+    siteShowToast('Periode gemt');
+    faellesRender(root);
+  };
+  const row = el('div', 'faelles-boss-field');
+  // One group per date, so a phone stacks the two dates, not every part.
+  const from = el('div', 'faelles-period-date');
+  from.append(el('span', 'faelles-boss-label', 'Fra'), startField);
+  const to = el('div', 'faelles-period-date');
+  to.append(el('span', 'faelles-boss-label', 'til'), endField);
+  row.append(from, to);
+  for (const field of [startField, endField]) {
+    field.classList.add('site-toolbar-control', 'faelles-boss-select');
+    field.addEventListener('change', () => save(startField.value, endField.value));
+  }
+  paint();
+  section.appendChild(row);
+  return section;
 }
 
 // ── Egenbetaling (admin, in the Boss Box) ─────────────────────

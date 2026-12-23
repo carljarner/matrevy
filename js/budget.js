@@ -498,7 +498,7 @@ function budgetSetStregMode(on) {
 }
 
 let budgetStregMode = budgetLoadStregMode();
-let stregState = null; // {categories, rows, connection, updatedAt, error?}
+let stregState = null; // {categories, rows, connection, mad, updatedAt, error?}
 let stregLoadedForBudgetId; // budgetId stregState was last fetched for
 
 // Always loaded (not just in Streg mode, see loadAndRenderAdmin) — the
@@ -515,6 +515,7 @@ async function stregEnsureLoaded() {
       categories: result.data.categories || [],
       rows: result.data.rows || [],
       connection: result.data.connection || null,
+      mad: result.data.mad || null,
       updatedAt: result.data.updatedAt || null,
     };
   }
@@ -3336,41 +3337,38 @@ function stregRowBetaling(row, perUnit) {
 // is split evenly over every ticked meal in that sheet, so a meal costs
 // the same on every day and for every person, and each person owes their
 // number of meals times that price. Fællesspisning has one sheet for the
-// current half-year rather than one per budget, so the Mad column is only
+// running revy rather than one per budget, so the Mad column is only
 // filled in for the active budget; any other budget shows "-".
+//
+// Afslut revyen empties Fællesspisning and saves the shares on the budget
+// (stregState.mad = {egenbetaling, startDate, people: [{navn, source?, meals}]},
+// faelles_archive). A budget that has them always shows those instead.
 //
 // Which meals are ticked is worked out here exactly as faellesspisning.js
 // does it (that file isn't loaded on this page; the copies below follow
 // faellesRehearsalColumns/faellesDayDefault/faellesIsDayChecked, keep them
 // in sync). Day columns come from calendar-data.js, which budget.html
-// loads for this alone.
+// loads for this alone. The server has a third copy (faelles_mad_snapshot).
 let stregMadDoc = null; // faelles_read's reply, or null (not the active budget, or the read failed)
 
 async function stregMadEnsureLoaded() {
   stregMadDoc = null;
+  if (stregState && stregState.mad) return;
   if (budgetActiveId == null || budgetViewId !== budgetActiveId) return;
   const result = await budgetApi('faelles_read', {});
   if (result.ok) stregMadDoc = result.data;
 }
 
-function stregMadHalfYearRange() {
-  const today = (typeof todayIso === 'function') ? todayIso() : new Date().toISOString().slice(0, 10);
-  const year = today.slice(0, 4);
-  const isH1 = Number(today.slice(5, 7)) <= 6;
-  return isH1 ? { start: `${year}-01-01`, end: `${year}-06-30` } : { start: `${year}-07-01`, end: `${year}-12-31` };
-}
-
 // One column per date: {date, ids} (every Kalender/extra day id on it).
 function stregMadColumns(doc) {
   const hidden = doc.hiddenDays || [];
-  const range = stregMadHalfYearRange();
-  const inRange = (date) => date >= range.start && date <= range.end;
+  const inRange = (date) => date >= doc.startDate && (!doc.endDate || date <= doc.endDate);
   const override = (typeof siteLoadOverride === 'function') ? siteLoadOverride('calendar') : null;
   const events = override || ((typeof CALENDAR_DATA !== 'undefined' && Array.isArray(CALENDAR_DATA)) ? CALENDAR_DATA : []);
   const days = events
     .filter((ev) => (ev.category === 'ove' || ev.category === 'forestilling') && !hidden.includes(ev.id) && inRange(ev.date))
     .map((ev) => ({ id: ev.id, date: ev.date }))
-    .concat((doc.extraDays || []).filter((d) => inRange(d.date)).map((d) => ({ id: d.id, date: d.date })));
+    .concat((doc.extraDays || []).map((d) => ({ id: d.id, date: d.date })));
   const byDate = new Map();
   days.forEach((d) => {
     if (!byDate.has(d.date)) byDate.set(d.date, []);
@@ -3398,18 +3396,24 @@ function stregMadNormName(navn) {
 // Each Fællesspisning person's food share, matched to a grid row: first by
 // the Formularer response both rows were synced from, else by name. Returns
 // {byRow: Map(grid row → kr), unmatched: [{navn, amount}]}, or null when
-// there's nothing to show (no Egenbetaling set, not the active budget).
+// there's nothing to show (no Egenbetaling set, or neither the active
+// budget nor one with saved shares).
 // `rows` is the grid's working copy; a draft row has no `source`, so it's
 // looked up on the saved row with the same id.
 function stregMadByRow(rows) {
-  const doc = stregMadDoc;
+  const saved = stregState.mad;
+  const doc = saved || stregMadDoc;
   const total = doc ? Number(doc.egenbetaling) || 0 : 0;
   if (!doc || total <= 0) return null;
-  const columns = stregMadColumns(doc);
-  const people = (doc.rows || []).map((r) => ({
-    row: r,
-    meals: columns.reduce((n, col) => n + (stregMadIsChecked(r, col) ? 1 : 0), 0),
-  }));
+  let people = saved ? (saved.people || []) : null;
+  if (!people) {
+    const columns = stregMadColumns(doc);
+    people = (doc.rows || []).map((r) => ({
+      navn: (r.answers && r.answers.navn) || '',
+      source: r.source,
+      meals: columns.reduce((n, col) => n + (stregMadIsChecked(r, col) ? 1 : 0), 0),
+    }));
+  }
   const totalMeals = people.reduce((n, p) => n + p.meals, 0);
   const byRow = new Map();
   const unmatched = [];
@@ -3429,8 +3433,8 @@ function stregMadByRow(rows) {
   people.forEach((p) => {
     if (p.meals === 0) return;
     const amount = p.meals * perMeal;
-    const src = p.row.source;
-    const navn = (p.row.answers && p.row.answers.navn) || '';
+    const src = p.source;
+    const navn = p.navn || '';
     const target = (src && src.formId && src.responseId && bySource.get(`${src.formId}/${src.responseId}`))
       || byName.get(stregMadNormName(navn));
     if (target) byRow.set(target, (byRow.get(target) || 0) + amount);
