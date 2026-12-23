@@ -42,7 +42,8 @@ There are four levels: public, revyst, boss and admin. Each level beyond public 
 ├── img/                 Static images
 ├── scripts/
 │   ├── embed-scenes.js  data/*.json → js/*-data.js + calendar.ics
-│   └── generate-pdfs.js Manuscript, Aktoversigt, Rolleoversigt and Program PDFs
+│   ├── generate-pdfs.js Manuscript, Aktoversigt, Rolleoversigt and Program PDFs
+│   └── check-pages.js   Opens every page and reports errors (see "Checking a change")
 ├── server/
 │   ├── update-data.php  The write API (login, saves, uploads, Budget/Forms/Fællesspisning)
 │   ├── Dockerfile.site  Web container (Apache + PHP, serves the site and the API)
@@ -105,6 +106,19 @@ node scripts/embed-scenes.js
 ```
 
 Then open the HTML files directly (`file://`) or serve the folder with any static server. Over `file://` you're treated as admin, but saving doesn't work, because the API only accepts requests from the live site. To build PDFs locally, run `npm install` and then `node scripts/generate-pdfs.js` (needs `pdflatex`).
+
+## Checking a change
+
+Pushing to `main` puts a change live, so run this first:
+
+```
+node scripts/check-pages.js               # every page, about half a minute
+node scripts/check-pages.js manus budget  # only these pages
+```
+
+It opens every page and its tabs at every login level, on a desktop and a phone screen, and lists script errors, server errors, empty pages, pages that scroll sideways and saves that fail. It works on a temporary copy with the live site's public data and made-up private content, so nothing on the site or in your folder is changed. It can't tell whether something looks right, so also try the thing you changed.
+
+It needs PHP, git, an internet connection and a test browser. Install the browser once with `npx playwright install chromium`.
 
 ## Adding a new page
 

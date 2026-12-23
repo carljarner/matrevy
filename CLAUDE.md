@@ -4,9 +4,9 @@ Internal website for Matematikrevyen (Danish student revue) at `matematikrevy.dk
 
 ## Stack
 
-- Plain HTML/CSS/JS, no framework, bundler, package manager, test suite or linter; validation is manual (`/verify` skill).
+- Plain HTML/CSS/JS, no framework, bundler, package manager, test suite or linter. **Before pushing, run `node scripts/check-pages.js`** (~25 s): every page and tab at every login level on desktop and phone, plus the common saves, in a throwaway copy with the live site's public data. It only finds errors, not wrong behaviour, so still drive the changed flow by hand (`/verify` skill).
 - One PHP file, `server/update-data.php`, is the whole write API (POST only, except Teknikken's signed download GET).
-- Node only runs the two build scripts in `scripts/` (dev deps `pdf-lib`, `qrcode`).
+- Node only runs the scripts in `scripts/`: the two builds (dev deps `pdf-lib`, `qrcode`) and the page check (Playwright from npm's cache, not a dependency).
 - Everything runs on **web-1** (Hetzner, `188.245.30.36`), deployed by **Coolify** from `main` as one Docker Compose app. Simply.com only hosts DNS (records in README.md); mail goes through Forward Email. Operations/backups: README.md → Drift.
 - Planning docs live in the gitignored local `plans/` folder (e.g. `plans/autosave.md`).
 
@@ -146,7 +146,7 @@ Native date/time/select UI is unstylable, so every page except Øveplan uses cus
 
 ## Adding a new page
 
-Copy `page-template.html` (add `site-utils.js` for a data-driven page), register it once in `SITE_PAGES` with its level (and `group` for Redskaber); the clean URL, nav and gate work automatically. Add a `.claude/rules/<page>.md` with `paths:` frontmatter for its files and a row in "Where to look".
+Copy `page-template.html` (add `site-utils.js` for a data-driven page), register it once in `SITE_PAGES` with its level (and `group` for Redskaber); the clean URL, nav and gate work automatically. `scripts/check-pages.js` picks the page up by itself; give it some made-up content in `fillWithContent()`. Add a `.claude/rules/<page>.md` with `paths:` frontmatter for its files and a row in "Where to look".
 
 ## Known issues
 

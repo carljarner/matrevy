@@ -6967,6 +6967,8 @@ function manusLoadPdfTimestampIfNeeded() {
 // (e.g. this page was reloaded mid-build) so the button keeps showing
 // "Genererer..." until it ends.
 async function manusLoadLastPdfRun(path, fileStatus) {
+  // Only bosses can start a run or see how it went (manus_pdf_status is boss-level).
+  if (!siteHasLevel('boss')) return;
   const res = await manusApi('manus_pdf_status', {}, { prompt: false });
   if (!res.ok || !res.data.status || manusPdfGenerating) return;
   const st = res.data.status;

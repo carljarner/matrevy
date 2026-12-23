@@ -5,7 +5,20 @@ description: How to run and verify the MatRevy static site locally (serve + head
 
 # Verifying MatRevy changes
 
-Static site, no build step. Verification = serve it and drive it in a browser.
+Static site, no build step. Verification = run the page check, then serve the
+site and drive the changed flow in a browser.
+
+## Page check (always)
+
+```bash
+node scripts/check-pages.js               # every page, ~25 s
+node scripts/check-pages.js manus budget  # only these
+```
+
+Every page and tab at every login level on desktop and phone, plus the common
+saves, in a throwaway copy (uncommitted changes included) with the live site's
+public data. Exit code 1 = problems. It finds errors, not wrong behaviour.
+A new save action or page: add a call to `fillWithContent()` there.
 
 ## Serve
 
@@ -22,7 +35,8 @@ worth testing — `site.js` skips all login UI and grants synthetic admin there.
 
 ## Drive (headless)
 
-Playwright lives in the npx cache, not global node_modules — require it by path:
+Playwright lives in the npx cache, not global node_modules, so require it by
+path (`ls -d ~/.npm/_npx/*/node_modules/playwright`):
 
 ```js
 const pw = require('/Users/carljarner/.npm/_npx/361ceb562f3b3235/node_modules/playwright');
@@ -46,9 +60,10 @@ Gotchas learned:
 
 ## What to check per flow
 
-- Site shell: hamburger ≤719px / inline nav ≥720px (boundary-test both),
-  overlay open/close (✕, Escape, link tap), scroll lock, login modal stacking.
-- Collect `pageerror`/console-error events on every page you load —
-  the site has no test suite, so a JS exception is the main regression signal.
+- Site shell: hamburger whenever the nav and login don't fit on one line
+  (`siteUpdateHeaderFit()`, no fixed width), inline nav otherwise; overlay
+  open/close (✕, Escape, link tap), scroll lock, login modal stacking.
+- Collect `pageerror`/console-error events on every page you load too: a JS
+  exception is the main regression signal.
 - Hover audit after CSS changes: every `:hover` outside archive.css's
   reduced-motion block must sit inside `@media (hover: hover)`.
