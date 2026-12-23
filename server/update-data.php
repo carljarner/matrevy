@@ -664,12 +664,12 @@ $VIDEOER_ACTIONS = [
   'videoer_set_chapters'  => 'boss',   // {fileId, chapters: [{t, uid, label}], baseVersion} → 409 stale if changed meanwhile
   'videoer_set_subtitles' => 'boss',   // {fileId, vtt} — WebVTT text (≤2 MB); '' removes them
   'videoer_set_duration'  => 'boss',   // {fileId, durationSec} — for imports, measured on first play
-  'videoer_upload_start'  => 'boss',   // {folderId, name, size, durationSec?} — mp4/m4v only
+  'videoer_upload_start'  => 'boss',   // {folderId, name, size, durationSec?, replaces?} — mp4/m4v only; replaces = the video it takes over from (scenes, subtitles; the old file is deleted at finish)
   'videoer_upload_chunk'  => 'boss',
   'videoer_upload_finish' => 'boss',   // appends the video last in its year
   'videoer_upload_abort'  => 'boss',
   'videoer_list_incoming' => 'admin',  // the .mp4/.m4v files rsynced to incoming/
-  'videoer_import'        => 'admin',  // {name, folderId, title} — moves incoming/<name> into the store
+  'videoer_import'        => 'admin',  // {name, folderId, title, replaces?} — moves incoming/<name> into the store
 ];
 if (isset($VIDEOER_ACTIONS[$action])) {
   if ($LEVEL_RANK[$level] < $LEVEL_RANK[$VIDEOER_ACTIONS[$action]]) {
@@ -8054,12 +8054,55 @@ function teknik_next_order($doc, $folderId) {
   return $last + 1;
 }
 
-// Before videoer_upload_start: only browser-playable video files.
+// Before videoer_upload_start: only browser-playable video files, and an
+// optional `replaces` (the video this one takes over from) checked up front,
+// so a 2 GB upload isn't sent for nothing.
 function videoer_check_upload_name($body) {
   $name = is_string($body['name'] ?? null) ? $body['name'] : '';
   if (!in_array(strtolower(pathinfo($name, PATHINFO_EXTENSION)), videoer_video_exts(), true)) {
     respond(400, ['error' => 'unsupported_type']);
   }
+  videoer_check_replaces($body);
+}
+
+// {replaces?, folderId}: null when absent, else the id of a video (not a
+// subtitle file) in that year, or a 400/404.
+function videoer_check_replaces($body) {
+  if (!isset($body['replaces'])) return null;
+  $id = $body['replaces'];
+  if (!teknik_valid_id($id)) respond(400, ['error' => 'invalid_shape']);
+  foreach (teknik_load()['files'] ?? [] as $f) {
+    if ($f['id'] === $id && !isset($f['subtitleFor']) && ($f['folderId'] ?? null) === ($body['folderId'] ?? null)) return $id;
+  }
+  respond(404, ['error' => 'not_found']);
+}
+
+// Inside teknik_mutate: the new video $file takes over from $replacesId,
+// keeping its place, scenes and subtitles. It has its own id (not new bytes
+// under the old one), since stream links are cached for hours and the old
+// bytes would keep playing. Returns [$doc, the replaced id or null]; if the
+// old video is gone meanwhile, $file is just added as the year's last video.
+// The caller unlinks the old file after the lock.
+function videoer_swap_in($doc, $file, $replacesId) {
+  $at = null;
+  foreach ($doc['files'] ?? [] as $i => $f) {
+    if ($replacesId !== null && $f['id'] === $replacesId && !isset($f['subtitleFor'])
+        && ($f['folderId'] ?? null) === $file['folderId']) { $at = $i; break; }
+  }
+  if ($at === null) {
+    $file['order'] = teknik_next_order($doc, $file['folderId']);
+    $doc['files'][] = $file;
+    return [$doc, null];
+  }
+  $old = $doc['files'][$at];
+  foreach (['order', 'chapters', 'chaptersVersion', 'subtitleFileId'] as $key) {
+    if (array_key_exists($key, $old)) $file[$key] = $old[$key];
+  }
+  foreach ($doc['files'] as $i => $f) {
+    if (($f['subtitleFor'] ?? null) === $replacesId) $doc['files'][$i]['subtitleFor'] = $file['id'];
+  }
+  $doc['files'][$at] = $file;
+  return [$doc, $replacesId];
 }
 
 // What the page needs to know about an MP4 without decoding it: the length
@@ -8337,8 +8380,9 @@ function videoer_list_incoming($body) {
   respond(200, ['ok' => true, 'files' => $files]);
 }
 
-// {name, folderId, title}: moves incoming/<name> into the store (a rename
-// on the same volume, so instant) as the year's last video.
+// {name, folderId, title, replaces?}: moves incoming/<name> into the store
+// (a rename on the same volume, so instant) as the year's last video, or in
+// place of `replaces` (videoer_swap_in).
 function videoer_import($body) {
   $name = $body['name'] ?? '';
   $folderId = $body['folderId'] ?? '';
@@ -8346,6 +8390,7 @@ function videoer_import($body) {
   if (!teknik_valid_id($folderId) || $title === '' || mb_strlen($title) > 190) respond(400, ['error' => 'invalid_shape']);
   $path = videoer_incoming_path($name);
   if ($path === null) respond(404, ['error' => 'not_found']);
+  $replaces = videoer_check_replaces($body);
   $doc = teknik_load();
   if (!teknik_folder_exists($doc, $folderId)) respond(404, ['error' => 'not_found']);
   teknik_ensure_dir(teknik_dir() . '/files');
@@ -8368,17 +8413,20 @@ function videoer_import($body) {
     'faststart' => $probe['faststart'],
     'codecs' => $probe['codecs'],
   ] + videoer_new_video_fields();
-  teknik_mutate(function ($doc) use (&$file, $dest, $path) {
+  $replaced = null;
+  teknik_mutate(function ($doc) use (&$file, &$replaced, $dest, $path, $replaces) {
     // The year may have been deleted meanwhile: put the file back.
     if (!teknik_folder_exists($doc, $file['folderId'])) {
       @rename($dest, $path);
       respond(404, ['error' => 'not_found']);
     }
-    $file['order'] = teknik_next_order($doc, $file['folderId']);
-    $doc['files'][] = $file;
+    // No `replaces`: videoer_swap_in just adds it as the year's last video.
+    [$doc, $replaced] = videoer_swap_in($doc, $file, $replaces);
+    $file = teknik_find_file($doc, $file['id']);
     return $doc;
   });
-  respond(200, ['ok' => true, 'file' => $file]);
+  if ($replaced !== null && teknik_valid_id($replaced)) @unlink(teknik_file_path($replaced));
+  respond(200, ['ok' => true, 'file' => $file, 'replaced' => $replaced]);
 }
 
 // ── Chunked upload ──
@@ -8486,6 +8534,11 @@ function teknik_upload_start($body) {
   $uploadId = teknik_id() . bin2hex(random_bytes(4));
   $meta = ['folderId' => $folderId, 'name' => $name, 'uploadedBy' => $uploadedBy, 'size' => $size, 'startedAt' => date('c')];
   if ($albums) $meta['durationSec'] = $durationSec;
+  // Videoer: the video this upload replaces (checked by
+  // videoer_check_upload_name before this ran).
+  if (teknik_store_key() === 'videoer' && isset($body['replaces']) && teknik_valid_id($body['replaces'])) {
+    $meta['replaces'] = $body['replaces'];
+  }
   $created = @file_put_contents(teknik_upload_path($uploadId, 'part'), '') !== false
     && @file_put_contents(teknik_upload_path($uploadId, 'json'), json_encode($meta)) !== false;
   flock($lock, LOCK_UN);
@@ -8584,18 +8637,27 @@ function teknik_upload_finish($body) {
     $file['codecs'] = $probe['codecs'];
     $file += videoer_new_video_fields();
   }
-  teknik_mutate(function ($doc) use (&$file, $dest, $albums) {
+  $replaces = (teknik_store_key() === 'videoer' && is_string($meta['replaces'] ?? null)) ? $meta['replaces'] : null;
+  $replaced = null;
+  teknik_mutate(function ($doc) use (&$file, &$replaced, $dest, $albums, $replaces) {
     // The folder may have been deleted while the upload ran.
     if (!teknik_folder_exists($doc, $file['folderId'])) {
       @unlink($dest);
       respond(404, ['error' => 'not_found']);
+    }
+    // Videoer: a replacement takes the old video's place, scenes and subtitles.
+    if ($replaces !== null) {
+      [$doc, $replaced] = videoer_swap_in($doc, $file, $replaces);
+      $file = teknik_find_file($doc, $file['id']);
+      return $doc;
     }
     // Albums/Videoer: a new track or video goes last in its folder.
     if ($albums) $file['order'] = teknik_next_order($doc, $file['folderId']);
     $doc['files'][] = $file;
     return $doc;
   });
-  respond(200, ['ok' => true, 'file' => $file]);
+  if ($replaced !== null && teknik_valid_id($replaced)) @unlink(teknik_file_path($replaced));
+  respond(200, ['ok' => true, 'file' => $file, 'replaced' => $replaced]);
 }
 
 function teknik_upload_abort($body) {

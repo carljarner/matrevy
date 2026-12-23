@@ -68,6 +68,7 @@ const VID_ICONS = {
   plus: { paths: ['M12 5v14', 'M5 12h14'] },
   download: { paths: ['M12 4v11', 'M7 10l5 5 5-5', 'M5 20h14'] },
   cc: { paths: ['M3 6h18v12H3z', 'M10 10.2a2.2 2.2 0 1 0 0 3.6', 'M17 10.2a2.2 2.2 0 1 0 0 3.6'] },
+  replace: { paths: ['M20 11a8 8 0 0 0-14.3-4.9L4 8', 'M4 4v4h4', 'M4 13a8 8 0 0 0 14.3 4.9L20 16', 'M20 20v-4h-4'] },
 };
 
 function vidIcon(name, size) {
@@ -1154,6 +1155,14 @@ function vidBuildVideoEditor(year, videos) {
     if (sub) subBtn.setAttribute('aria-haspopup', 'menu');
     subBtn.addEventListener('click', () => (sub ? vidOpenSubtitleMenu(subBtn, video, sub) : vidPickSubtitles(video)));
     tools.appendChild(subBtn);
+    // Replace: a new upload (admin: or import) takes over the scenes and
+    // subtitles; the old file is deleted once the new one is in.
+    const replacing = vidQueue.some((item) => item.replaces === video.id && item.state !== 'failed');
+    const replaceBtn = vidIconBtn('replace', replacing ? 'Den nye video uploades' : 'Erstat videoen', 'site-icon-btn-sm vid-replace-btn', 16);
+    replaceBtn.disabled = replacing;
+    if (vidIsAdmin()) replaceBtn.setAttribute('aria-haspopup', 'menu');
+    replaceBtn.addEventListener('click', () => (vidIsAdmin() ? vidOpenReplaceMenu(replaceBtn, year, video) : vidPickVideos(year, video)));
+    tools.appendChild(replaceBtn);
     const dl = vidIconBtn('download', 'Download videoen', 'site-icon-btn-sm', 14);
     dl.addEventListener('click', () => vidDownload(video));
     tools.appendChild(dl);
@@ -1746,14 +1755,49 @@ function vidOpenSubtitleMenu(anchor, video, sub) {
   });
 }
 
+// Admin: replace by upload or by import from incoming/.
+function vidOpenReplaceMenu(anchor, year, video) {
+  siteToggleFieldPopup(anchor, () => {
+    const pop = vidEl('div', 'site-field-pop site-dd-pop vid-menu-pop');
+    const item = (label, onClick) => {
+      const row = vidEl('button', 'site-list-row', label);
+      row.type = 'button';
+      row.addEventListener('click', () => { close(); onClick(); });
+      pop.appendChild(row);
+    };
+    item('Upload ny video', () => vidPickVideos(year, video));
+    item('Importér fra serveren', () => vidOpenImportModal(year, video));
+    const close = siteOpenFieldPopup(anchor, pop);
+  });
+}
+
+// The new video `file` has taken over from `oldId` on the server: the
+// same scenes and subtitles, a new id. Unsaved scene edits carry over (the
+// autosave reads the draft's fileId when it runs).
+async function vidApplyReplaced(oldId, file) {
+  const old = vidFileById(oldId);
+  const idx = vidState.files.findIndex((f) => f.id === oldId);
+  if (idx >= 0) vidState.files[idx] = file;
+  else vidState.files.push(file);
+  for (const f of vidState.files) {
+    if (f.subtitleFor === oldId) f.subtitleFor = file.id;
+  }
+  if (vidChapterDraft && vidChapterDraft.fileId === oldId) vidChapterDraft.fileId = file.id;
+  if (vidPlayer.fileId === oldId) vidResetPlayer();
+  if (vidFreeBytes !== null && old) vidFreeBytes = Math.max(0, vidFreeBytes + (old.size || 0));
+  await vidRefreshStreamUrls();
+  vidRender();
+}
+
 // ── Upload (boss) ────────────────────────────────────────────
-function vidPickVideos(year) {
+// `replaces`: the video the new one takes over from (null = a first upload).
+function vidPickVideos(year, replaces) {
   const input = document.createElement('input');
   input.type = 'file';
   input.accept = 'video/mp4,' + VID_VIDEO_EXTS.map((ext) => '.' + ext).join(',');
   input.addEventListener('change', () => {
     const picked = Array.from(input.files || []);
-    if (picked.length) vidOpenUploadModal(picked, year);
+    if (picked.length) vidOpenUploadModal(picked, year, replaces || null);
   });
   input.click();
 }
@@ -1876,7 +1920,7 @@ function vidUsedBytesQueued() {
 const VID_VIDEO_NAME = 'Hele revyen';
 
 // One video, checked before any bytes go: playable here, H.264, faststart.
-function vidOpenUploadModal(files, year) {
+function vidOpenUploadModal(files, year, replaces) {
   if (files.length > 1) siteShowToast('Kun én video pr. revy: den første fil bruges.');
   const file = files[0];
   if (!VID_VIDEO_EXTS.includes(vidFileExt(file.name))) {
@@ -1885,9 +1929,11 @@ function vidOpenUploadModal(files, year) {
   }
   if (!file.size) { siteShowToast(`"${file.name}" er tom.`); return; }
 
-  const { modal, form, error, actions, close } = siteOpenModalWithClose('Upload video');
+  const { modal, form, error, actions, close } = siteOpenModalWithClose(replaces ? 'Erstat video' : 'Upload video');
   modal.classList.add('site-modal-md', 'vid-upload-modal');
-  form.appendChild(vidEl('p', 'vid-upload-hint', `Hele revyen til ${vidYearName(year)}.`));
+  form.appendChild(vidEl('p', 'vid-upload-hint', replaces
+    ? `Den nuværende video til ${vidYearName(year)} slettes, når den nye er uploadet. Scener og undertekster beholdes.`
+    : `Hele revyen til ${vidYearName(year)}.`));
   const item = vidEl('div', 'edit-field vid-upload-item');
   const head = vidEl('div', 'vid-upload-item-head');
   head.appendChild(vidEl('span', 'vid-upload-item-name', file.name));
@@ -1908,6 +1954,11 @@ function vidOpenUploadModal(files, year) {
     check.textContent = ok
       ? ['Klar', p.durationSec ? vidFormatTime(p.durationSec) : '', 'H.264'].filter(Boolean).join(' · ')
       : notes.join(' ');
+    // A recut shifts the scenes: say so when the length changed.
+    if (replaces && p.durationSec && replaces.durationSec > 0 && Math.abs(p.durationSec - replaces.durationSec) > 2) {
+      item.appendChild(vidEl('p', 'site-hint vid-upload-length',
+        `Den nye video varer ${vidFormatTime(p.durationSec)}, den gamle ${vidFormatTime(replaces.durationSec)}. Tjek at scenernes tider stadig passer.`));
+    }
   });
   const free = vidFreeBytes === null ? null : Math.max(0, vidFreeBytes - vidUsedBytesQueued());
   if (free !== null) form.appendChild(vidEl('p', 'vid-upload-space', `${vidFormatBytes(free)} ledigt på serveren`));
@@ -1920,8 +1971,11 @@ function vidOpenUploadModal(files, year) {
   uploadBtn.addEventListener('click', async () => {
     uploadBtn.disabled = true;
     await ready;
+    // Nothing in flight against the old id when the swap lands.
+    if (replaces && vidChapterSaver) await vidChapterSaver.flush();
     close();
-    vidEnqueue([{ file, name: `${VID_VIDEO_NAME}.${vidFileExt(file.name)}`, durationSec: probe && probe.durationSec }], year.id);
+    vidEnqueue([{ file, name: `${VID_VIDEO_NAME}.${vidFileExt(file.name)}`, durationSec: probe && probe.durationSec, replaces: replaces ? replaces.id : null }], year.id);
+    if (replaces) vidRender(); // the replace button shows the upload is running
   });
   actions.appendChild(uploadBtn);
 }
@@ -1929,11 +1983,16 @@ function vidOpenUploadModal(files, year) {
 // ── Import from the server (admin) ───────────────────────────
 // Videos copied to the volume's incoming/ folder (rsync -P film.mp4
 // web-1:/mnt/videoer/store/incoming/) are moved into the store here.
-async function vidOpenImportModal(year) {
-  const { modal, form, error, actions, close } = siteOpenModalWithClose('Importér fra serveren');
+// `replaces`: the video the imported one takes over from (null = none yet).
+async function vidOpenImportModal(year, replaces) {
+  const { modal, form, error, actions, close } = siteOpenModalWithClose(replaces ? 'Erstat med video fra serveren' : 'Importér fra serveren');
   modal.classList.add('site-modal-md');
   form.appendChild(vidEl('p', 'site-hint vid-modal-hint',
     `Vælg revyens video blandt filerne kopieret til serveren (rsync -P film.mp4 web-1:/mnt/videoer/store/incoming/).`));
+  if (replaces) {
+    form.appendChild(vidEl('p', 'site-hint vid-modal-hint',
+      'Den nuværende video slettes. Scener og undertekster beholdes.'));
+  }
   const list = vidEl('div', 'vid-import-list');
   list.appendChild(vidEl('p', 'site-muted', 'Henter listen…'));
   form.appendChild(list);
@@ -1957,17 +2016,26 @@ async function vidOpenImportModal(year) {
     const go = vidBtn('Importér');
     go.addEventListener('click', async () => {
       list.querySelectorAll('button').forEach((b) => { b.disabled = true; });
-      const res = await vidApi('videoer_import', { name: f.name, folderId: year.id, title: VID_VIDEO_NAME });
+      if (replaces && vidChapterSaver) await vidChapterSaver.flush();
+      const res = await vidApi('videoer_import', {
+        name: f.name, folderId: year.id, title: VID_VIDEO_NAME,
+        ...(replaces ? { replaces: replaces.id } : {}),
+      });
       if (!res.ok) {
         list.querySelectorAll('button').forEach((b) => { b.disabled = false; });
         vidShowError(res.message);
         return;
       }
+      close();
+      const warnings = vidVideoWarnings(res.data.file);
+      if (res.data.replaced) {
+        await vidApplyReplaced(res.data.replaced, res.data.file);
+        siteShowToast(warnings.length ? 'Videoen er erstattet, men se advarslen ved den.' : 'Videoen er erstattet. Scener og undertekster er beholdt.');
+        return;
+      }
       vidState.files.push(res.data.file);
       await vidRefreshStreamUrls();
-      close();
       vidRender();
-      const warnings = vidVideoWarnings(res.data.file);
       siteShowToast(warnings.length ? 'Videoen er importeret, men se advarslen ved den.' : 'Videoen er importeret.');
     });
     head.appendChild(go);
@@ -1977,7 +2045,8 @@ async function vidOpenImportModal(year) {
 }
 
 // ── Upload queue (a page-scoped copy of albums.js's) ─────────
-// [{key, file, name, durationSec, folderId, sent, state: 'waiting'|'uploading'|'failed', message, cancelled, uploadId}]
+// [{key, file, name, durationSec, replaces, folderId, sent, state: 'waiting'|'uploading'|'failed', message, cancelled, uploadId}]
+// `replaces`: the id of the video this one takes over from, or null.
 const vidQueue = [];
 let vidQueueRunning = false;
 let vidUploadKey = 0;
@@ -1993,8 +2062,8 @@ function vidUploadPanel() {
 }
 
 function vidEnqueue(items, folderId) {
-  for (const { file, name, durationSec } of items) {
-    vidQueue.push({ key: ++vidUploadKey, file, name, durationSec, folderId, sent: 0, state: 'waiting', message: '', cancelled: false, uploadId: null });
+  for (const { file, name, durationSec, replaces } of items) {
+    vidQueue.push({ key: ++vidUploadKey, file, name, durationSec, replaces: replaces || null, folderId, sent: 0, state: 'waiting', message: '', cancelled: false, uploadId: null });
   }
   vidRenderUploads();
   vidRunQueue();
@@ -2026,7 +2095,7 @@ function vidBuildUploadRow(item) {
   const top = vidEl('div', 'vid-upload-top');
   top.appendChild(vidEl('span', 'vid-upload-name', item.file.name));
   const year = vidYearById(item.folderId);
-  top.appendChild(vidEl('span', 'vid-upload-where', '→ ' + (year ? vidYearName(year) : 'slettet revy')));
+  top.appendChild(vidEl('span', 'vid-upload-where', '→ ' + (year ? vidYearName(year) : 'slettet revy') + (item.replaces ? ' (erstatter)' : '')));
   const status = vidEl('span', 'vid-upload-status');
   item.statusEl = status;
   top.appendChild(status);
@@ -2081,18 +2150,26 @@ async function vidRunQueue() {
     const outcome = await vidUploadOne(item);
     if (outcome.ok) {
       vidQueue.splice(vidQueue.indexOf(item), 1);
-      vidState.files.push(outcome.file);
       if (vidFreeBytes !== null) vidFreeBytes = Math.max(0, vidFreeBytes - item.file.size);
+      if (outcome.replaced) {
+        await vidApplyReplaced(outcome.replaced, outcome.file);
+        vidRenderUploads();
+        siteShowToast('Videoen er erstattet. Scener og undertekster er beholdt.');
+        continue;
+      }
+      vidState.files.push(outcome.file);
       // The new video needs a stream link before it can play.
       await vidRefreshStreamUrls();
       vidRender();
       siteShowToast('Videoen er uploadet.');
     } else if (outcome.cancelled) {
       vidRemoveFromQueue(item);
+      if (item.replaces) vidRender(); // the replace button comes back
     } else {
       item.state = 'failed';
       item.message = outcome.message || 'Fejlede';
       vidRenderUploads();
+      if (item.replaces) vidRender();
     }
   }
   vidQueueRunning = false;
@@ -2120,6 +2197,7 @@ async function vidUploadOne(item) {
   const start = await vidApi('videoer_upload_start', {
     folderId: item.folderId, name: item.name, size: file.size,
     ...(item.durationSec ? { durationSec: item.durationSec } : {}),
+    ...(item.replaces ? { replaces: item.replaces } : {}),
   });
   if (!start.ok) return { message: start.message || 'Annulleret' };
   item.uploadId = start.data.uploadId;
@@ -2162,7 +2240,7 @@ async function vidUploadOne(item) {
     if (finish.status === 404) return { message: 'Revyen blev fjernet under uploaden.' };
     return { message: finish.message };
   }
-  return { ok: true, file: finish.data.file };
+  return { ok: true, file: finish.data.file, replaced: finish.data.replaced || null };
 }
 
 // ── Init ─────────────────────────────────────────────────────
