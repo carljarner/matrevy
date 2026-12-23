@@ -182,4 +182,5 @@ chown -R 33:33 /srv/matrevy/data
 | "Generér PDF'er" fails | No scenes in the production yet, or a LaTeX package missing from the medium TeX image | Worker log. For a missing package, change `Dockerfile.worker` to `texlive/texlive:latest`. |
 | Archive not updating on GitHub | No or wrong deploy key, or a push failed | `mirror` logs (`archive sync: …`). Check `ARCHIVE_SYNC_DEPLOY_KEY` in Coolify and that the deploy key has write access |
 | Disk filling up | Old Docker images | Coolify **Settings → Docker cleanup**, or `docker system prune -af` |
+| "Der er prøvet for mange forkerte adgangskoder fra dit netværk" | 30 different wrong passwords came from that network within 10 minutes | Wait 10 minutes, use another network (e.g. mobile data), or restart `web` in Coolify |
 | Locked out of SSH | Key lost or config mistake | Hetzner Console → server → **Console** gives a browser terminal |

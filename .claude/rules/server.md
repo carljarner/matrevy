@@ -42,6 +42,8 @@ Despite its name, `github_api()` is a local-disk stand-in for the GitHub Content
 
 `action:'login'` maps a password to a level (`password_level()`, `hash_equals`; `$LEVEL_RANK` satyr 1 → admin 4). The passwords come from `site_password($level)`: admin only from `ADMIN_PASSWORD`; satyr/revyst/boss from Koordinator's `KOORD_DATA_DIR/passwords.json` (`koord_passwords_save`, see `koordinator.md`), falling back to the constant when the file is missing, unreadable or has no value (satyr `''` = off). It reads the file itself (cached per request) and never `respond()`s, because `teknik_download_secret()` (keyed on the effective revyst/boss/admin passwords, so a change voids signed links) runs before the POST check.
 
+**Limit on guessing** (`login_guess_wait()`, before anything else happens with a password, on every action): 30 *different* wrong passwords from one address within 10 minutes → every request from it gets `429 too_many_guesses` + `Retry-After` for 10 minutes, a correct password too (letting it through would confirm the guess). Only different ones count, so a room on the same wifi with last year's password isn't locked out. The address is the last `X-Forwarded-For` entry (Traefik strips what the visitor sends; IPv6 counts per /64). State is one small file per address in the `web` container's `/tmp/matrevy-login-guesses`, holding shortened hashes only; a restart of `web` clears it. If the folder can't be used, nobody is refused.
+
 0. `GET ?teknik_dl=<token>` (before the POST-only check) → `teknik_serve_download()`; the signed token is the authorization.
 1. Legacy `{pin, scenes, cast}` → `save`/`manus`.
 2. `login`.

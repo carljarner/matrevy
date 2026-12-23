@@ -151,7 +151,86 @@ function password_level($pw) {
   return null;
 }
 
-$level = password_level($body['password'] ?? '');
+// ── Limit on guessing passwords ─────────────────────────────
+// After login_guess_limit() DIFFERENT wrong passwords from one address
+// within login_guess_window() seconds, that address is refused for as long,
+// whatever it sends: a correct password that still got through would tell
+// the guesser it was right. Only different ones count, so a room of revyster
+// on the same wifi whose browsers all still have last year's password adds
+// up to one. Kept in the container's temp folder: it's short-lived, and a
+// deploy or restart clears it.
+function login_guess_limit() { return 30; }
+function login_guess_window() { return 10 * 60; }
+
+// The visitor's network address, as bytes in hex. The container is only
+// reachable through Traefik, which replaces any X-Forwarded-For the visitor
+// sent with their real address. An IPv6 connection owns a whole /64, so that
+// counts as one address.
+function login_client_address() {
+  $forwarded = explode(',', (string) ($_SERVER['HTTP_X_FORWARDED_FOR'] ?? ''));
+  $bytes = @inet_pton(trim(end($forwarded)));
+  if ($bytes === false) $bytes = @inet_pton((string) ($_SERVER['REMOTE_ADDR'] ?? ''));
+  if ($bytes === false) return 'unknown';
+  if (strlen($bytes) === 16) {
+    $isMappedIpv4 = substr($bytes, 0, 12) === str_repeat("\0", 10) . "\xff\xff";
+    $bytes = $isMappedIpv4 ? substr($bytes, 12) : substr($bytes, 0, 8);
+  }
+  return bin2hex($bytes);
+}
+
+// Seconds this address still has to wait (0 = go on), after counting $pw if
+// it was wrong. Checked and counted under one lock, so guesses sent at the
+// same time can't slip past the limit together. If the temp folder can't be
+// used, nobody is held back: a full disk must not lock everyone out.
+function login_guess_wait($pw, $wrong) {
+  $address = login_client_address();
+  $dir = sys_get_temp_dir() . '/matrevy-login-guesses';
+  $path = $dir . '/' . hash('sha256', $address) . '.json';
+  $isNew = !is_file($path);
+  if ($isNew && !$wrong) return 0; // the normal case: nothing to look up
+  $now = time();
+  $window = login_guess_window();
+  if ($isNew) {
+    if (!is_dir($dir)) @mkdir($dir, 0700, true);
+    foreach (glob($dir . '/*.json') ?: [] as $old) {
+      if ((int) @filemtime($old) < $now - 2 * $window) @unlink($old);
+    }
+  }
+  $fh = @fopen($path, 'c+');
+  if ($fh === false) return 0;
+  if (!flock($fh, LOCK_EX)) { fclose($fh); return 0; }
+  $doc = json_decode((string) stream_get_contents($fh), true);
+  $until = is_array($doc) ? (int) ($doc['until'] ?? 0) : 0;
+  $wait = max(0, $until - $now);
+  if ($wait === 0 && $wrong) {
+    $guesses = [];
+    // A served wait starts the count over.
+    foreach ((is_array($doc) && $until === 0 && is_array($doc['guesses'] ?? null)) ? $doc['guesses'] : [] as $key => $at) {
+      if ((int) $at > $now - $window) $guesses[$key] = (int) $at;
+    }
+    // Enough of a hash to tell guesses apart, too little to find the
+    // password from (a wrong one is often a typo of the right one).
+    $guesses['g' . substr(hash('sha256', $address . '|' . $pw), 0, 6)] = $now;
+    $until = count($guesses) >= login_guess_limit() ? $now + $window : 0;
+    rewind($fh);
+    ftruncate($fh, 0);
+    fwrite($fh, json_encode(['until' => $until, 'guesses' => $guesses]));
+    fflush($fh);
+  }
+  flock($fh, LOCK_UN);
+  fclose($fh);
+  return $wait;
+}
+
+$password = $body['password'] ?? '';
+$level = password_level($password);
+if (is_string($password) && $password !== '') {
+  $wait = login_guess_wait($password, $level === null);
+  if ($wait > 0) {
+    header('Retry-After: ' . $wait);
+    respond(429, ['error' => 'too_many_guesses']);
+  }
+}
 if ($level === null) {
   respond(401, ['error' => 'invalid_password']);
 }

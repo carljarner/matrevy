@@ -479,6 +479,13 @@ function openSiteMenu(menuBtn) {
   closeBtn.focus();
 }
 
+// The server's answer after too many different wrong passwords from one
+// network (update-data.php, login_guess_wait).
+function siteTooManyGuessesText(res) {
+  const minutes = Math.ceil((Number(res.headers.get('Retry-After')) || 600) / 60);
+  return `Der er prøvet for mange forkerte adgangskoder fra dit netværk. Prøv igen om ${minutes} ${minutes === 1 ? 'minut' : 'minutter'}.`;
+}
+
 // ── Login modal ──────────────────────────────────────────────
 // `message` (optional) is shown as the error line when the modal opens,
 // e.g. after siteRecheckLogin() found the stored password no longer works.
@@ -551,6 +558,10 @@ function openLoginModal(message) {
       });
       if (res.status === 401) {
         error.textContent = 'Forkert adgangskode. Prøv igen.';
+        return;
+      }
+      if (res.status === 429) {
+        error.textContent = siteTooManyGuessesText(res);
         return;
       }
       if (!res.ok) {
@@ -727,12 +738,20 @@ let siteServerOffsetMs = 0; // server clock − client clock
 
 // Every API call goes through fetch(), so one wrapper notes this tab's
 // writes without touching each page's own helper. Read-only actions are
-// skipped (they don't change any file).
+// skipped (they don't change any file). It also explains a 429: too many
+// wrong passwords from this network make the server refuse everyone on it
+// for a while, also those logged in, and the pages' own helpers would only
+// say "serverfejl". The login modal shows it itself.
 const siteNativeFetch = window.fetch.bind(window);
 window.fetch = function (input, init) {
   const promise = siteNativeFetch(input, init);
   try {
     const url = typeof input === 'string' ? input : (input && input.url) || '';
+    if (url === SITE_API_ENDPOINT && !/"action":"login"/.test((init && init.body) || '')) {
+      promise.then((res) => {
+        if (res.status === 429 && typeof siteShowToast === 'function') siteShowToast(siteTooManyGuessesText(res));
+      }, () => {});
+    }
     if (init && init.method === 'POST' && url === SITE_API_ENDPOINT && !siteIsReadOnlyApiBody(init.body)) {
       promise.then(() => {
         siteOwnWrites.push(Date.now());
