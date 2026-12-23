@@ -9546,28 +9546,30 @@ function manus_slugify($title) {
   return $slug === '' ? 'uden_titel' : $slug;
 }
 
-// Slug collisions are checked per type using each submission's own `type`
-// field plus its pdf filename's basename — not the path's folder segment,
-// since a submission's *current* pdfPath now depends on where it sits
-// (submitted/sketches/songs), not on its type alone.
-function manus_existing_slugs($type, $submissions) {
+// The filenames (without extension, lower-cased) already taken, by any
+// type: sketches and songs share the flat submitted/ folder, so "Intro" and
+// the song "Intro!" would otherwise get the same file. Only the basename
+// counts, since the folder (submitted/sketches/songs) changes as a
+// submission is selected.
+function manus_existing_slugs($submissions) {
   $slugs = [];
   foreach ($submissions as $s) {
     if (($s['type'] ?? null) !== $type) continue;
     $pdf = $s['pdfPath'] ?? '';
     if (is_string($pdf) && preg_match('#([^/]+)\.pdf$#', $pdf, $m)) {
-      $slugs[$m[1]] = true;
+      $slugs[mb_strtolower($m[1])] = true;
     }
   }
   return $slugs;
 }
 
-// Appends _2, _3, ... on a collision within the same type, so two
-// same-titled submissions never overwrite each other's files.
-function manus_unique_slug($type, $title, $submissions) {
+// Appends _2, _3, ... on a collision, so two submissions whose titles only
+// differ in stripped characters or case never overwrite each other's files.
+function manus_unique_slug($title, $submissions) {
   $base = manus_slugify($title);
-  $taken = manus_existing_slugs($type, $submissions);
-  if (!isset($taken[$base])) return $base;
+  $taken = manus_existing_slugs($submissions);
+  $key = mb_strtolower($base);
+  if (!isset($taken[$key])) return $base;
   $n = 2;
   while (isset($taken[$base . '_' . $n])) $n++;
   return $base . '_' . $n;
@@ -9668,7 +9670,7 @@ function manuscripts_create($body) {
       respond(409, ['error' => 'duplicate_title']);
     }
   }
-  $slug = manus_unique_slug($type, trim($title), $existing);
+  $slug = manus_unique_slug(trim($title), $existing);
 
   $pdfPath = 'archive/' . $folder . '/submitted/' . $slug . '.pdf';
   $texPath = 'archive/' . $folder . '/submitted/' . $slug . '.tex';
@@ -9786,7 +9788,7 @@ function manuscripts_update($body) {
   // unchanged title/type can't collide with anything (nothing else can be
   // occupying its own current slug), while a changed title collides
   // correctly against every other submission.
-  $newSlug = manus_unique_slug($type, trim($title), $existingOthers);
+  $newSlug = manus_unique_slug(trim($title), $existingOthers);
   $ownBasename = null;
   if (preg_match('#([^/]+)\.pdf$#', $existing['pdfPath'], $m)) {
     $ownBasename = $m[1];
