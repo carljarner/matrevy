@@ -43,7 +43,7 @@ Internal website for Matematikrevyen (Danish student revue) at `matematikrevy.dk
 | Fællesspisning | `faellesspisning.*` | `faellesspisning.md` |
 | Bandet (+ Leadsheets) | `band.*`, `leadsheet.html`, `js/leadsheet-page.js`, `css/leadsheet-page.css`, `vendor/leadsheets/` | `band.md` |
 | Kostumetinder | `kostumetinder.html`, `kostume.*` | `kostume.md` |
-| Ninjas, Mics & Cues | `ninjas.*` | `ninjas.md` |
+| Ninjas, Mics & Cues | `ninjas.*`, `ninjaplan.*` (Ninjaplan tab), `js/ninja-stage.js` (its stage drawing) | `ninjas.md` |
 | Rekvisitten | `rekvisitten.html`, `rekvisit.*` | `rekvisitten.md` |
 | Teknikken | `teknikken.*` | `teknikken.md` |
 | Lydfiler (internally `sangere`; shares Teknikken's server code) | `lydfiler.html`, `js/sangere.js`, `css/sangere.css` | `lydfiler.md` |

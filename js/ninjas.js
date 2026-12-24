@@ -2,9 +2,10 @@
    Matematikrevyen – Ninjas, Mics & Cues (ninjas.html)
 
    Three tabs, styled like Bandet's:
-   - Ninjaplan (temporary, until the plan is built on the page): one PDF
-     per revy, uploaded by a boss, shown as a scrolling stack of pages
-     (pdf.js, vendored in js/vendor/ and lazy-loaded).
+   - Ninjaplan: per scene who carries what in and out, a stage drawing,
+     tæppevagt/brandvagt, and who is free. Lives in ninjaplan.js and
+     ninja-stage.js (loaded before this file); the data and the rows are
+     loaded here.
    - Mikrofonplan: replaces the old Mic-plan spreadsheet — one row per
      scene (grouped by act), one column per mic (name, tape label, colour),
      a cell = who wears it (a name, "X", …).
@@ -19,7 +20,7 @@
    revyen" leaves in archive/<folder>/snapshot/ for an older year, keyed
    by the scene's permanent uid, so a cell follows its scene when it is
    moved or renamed. Extra rows (Bandintro, …) are added by hand per act
-   and shown in both tabs. Everything lives in the private NINJAS_DATA_DIR
+   and shown in all three tabs. Everything lives in the private NINJAS_DATA_DIR
    store via authenticated ninjas_* actions.
 
    Any revyst can edit the current production (bosses any year), behind
@@ -73,8 +74,8 @@ function ninjasResolvePassword() {
 function ninjasMapError(status, detail) {
   if (detail === 'read_only') return 'Tidligere år kan kun redigeres af bosser.';
   if (detail === 'stale_mics') return 'Mikrofonerne er blevet ændret af en anden. Siden er opdateret.';
-  if (status === 413) return 'Filen er for stor. Maks. 15 MB.';
-  if (detail === 'not_a_pdf' || detail === 'bad_extension') return 'Filen er ikke en PDF.';
+  if (detail === 'stale_rows' || detail === 'not_found') return 'En anden har ændret det samme. Siden er opdateret.';
+  if (detail === 'too_many') return 'Der er ikke plads til flere her.';
   if (status === 401 || status === 403) return 'Forkert eller utilstrækkelig adgangskode. Log ind igen.';
   return detail ? `Serverfejl: ${detail}` : `Serverfejl (${status}). Prøv igen senere.`;
 }
@@ -147,14 +148,14 @@ const NINJAS_CUE_COLUMNS = [
 
 // Each sheet has its own Rediger/Færdig toggle; only the active tab's
 // sheet is on screen, so the shared helpers read ninjasIsEditing().
-const ninjasEditing = { mikrofonplan: false, cues: false };
+const ninjasEditing = { ninjaplan: false, mikrofonplan: false, cues: false };
 let ninjasPrinting = false; // prints always render the read-only sheet
 function ninjasIsEditing() {
   return !ninjasPrinting && ninjasCanEdit() && !!ninjasEditing[ninjasActiveTab];
 }
 let ninjasFolder = ''; // the revy picked top-right
 let ninjasLoadSeq = 0;
-let ninjasDoc = null; // {mics, micCells, cues, extraRows, planPdf} once loaded
+let ninjasDoc = null; // {mics, micCells, cues, extraRows, plan, vagter} once loaded
 let ninjasDragMicId = null;
 // Cell commits not yet confirmed by the server: cellId → {folder, value}.
 // Re-applied over a full-document response of the same revy so an
@@ -239,8 +240,7 @@ function ninjasRenderPicker() {
     siteCloseFieldPopup();
     ninjasFolder = picker.value;
     try { localStorage.setItem(NINJAS_REVY_KEY, ninjasFolder); } catch (e) { /* ignore */ }
-    ninjasEditing.mikrofonplan = false;
-    ninjasEditing.cues = false;
+    for (const tab of Object.keys(ninjasEditing)) ninjasEditing[tab] = false;
     ninjasDoc = null;
     ninjasLoad();
   });
@@ -255,25 +255,27 @@ function ninjasUpdateEditNote() {
 
 // An older year's scenes: the scenes.json snapshot Koordinator's "Afslut
 // revyen" uploads to the archive, flattened like embed-scenes.js does.
-// folder → scene list ([] when there's no snapshot); fetched once per load.
+// folder → {scenes, cast} (both [] when there's no snapshot); fetched once
+// per load.
 const ninjasSnapshots = new Map();
 async function ninjasLoadSnapshot(folder) {
   if (ninjasSnapshots.has(folder)) return;
-  let scenes = [];
-  try {
-    const res = await fetch(`archive/${encodeURIComponent(folder)}/snapshot/scenes.json`);
-    if (res.ok) {
-      const data = await res.json();
-      for (const act of (data && Array.isArray(data.acts)) ? data.acts : []) {
-        for (const scene of Array.isArray(act.scenes) ? act.scenes : []) {
-          scenes.push({ ...scene, actLabel: act.label });
-        }
-      }
+  const read = async (name) => {
+    try {
+      const res = await fetch(`archive/${encodeURIComponent(folder)}/snapshot/${name}.json`);
+      return res.ok ? await res.json() : null;
+    } catch (e) {
+      return null;
     }
-  } catch (e) {
-    scenes = [];
+  };
+  const [data, castData] = await Promise.all([read('scenes'), read('cast')]);
+  const scenes = [];
+  for (const act of (data && Array.isArray(data.acts)) ? data.acts : []) {
+    for (const scene of Array.isArray(act.scenes) ? act.scenes : []) {
+      scenes.push({ ...scene, actLabel: act.label });
+    }
   }
-  ninjasSnapshots.set(folder, scenes);
+  ninjasSnapshots.set(folder, { scenes, cast: (castData && Array.isArray(castData.cast)) ? castData.cast : [] });
 }
 
 function ninjasConfig() {
@@ -292,10 +294,18 @@ function ninjasManusVisible() {
 // A fresh Manus save in this browser wins over the embed (as on Øveplan).
 // An older year's come from its archived snapshot.
 function ninjasScenes() {
-  if (!ninjasIsCurrentFolder()) return ninjasSnapshots.get(ninjasFolder) || [];
+  if (!ninjasIsCurrentFolder()) return (ninjasSnapshots.get(ninjasFolder) || { scenes: [] }).scenes;
   const override = siteLoadOverride('manus');
   if (override && Array.isArray(override.scenes)) return override.scenes;
   return (typeof SCENES_DATA !== 'undefined' && Array.isArray(SCENES_DATA)) ? SCENES_DATA : [];
+}
+
+// The cast list ([{name, placeholder?}]) from the same places.
+function ninjasRoster() {
+  if (!ninjasIsCurrentFolder()) return (ninjasSnapshots.get(ninjasFolder) || { cast: [] }).cast;
+  const override = siteLoadOverride('manus');
+  if (override && Array.isArray(override.cast)) return override.cast;
+  return (typeof CAST_DATA !== 'undefined' && Array.isArray(CAST_DATA)) ? CAST_DATA : [];
 }
 
 function ninjasCastNames(scene) {
@@ -329,6 +339,44 @@ function ninjasInstructors(scene) {
   return names.join(', ');
 }
 
+// Who is on stage in a scene: lowercased name → {name, roles}. Everyone but
+// those who only are Instruktør or Koreograf.
+function ninjasOnStage(scene) {
+  const onStage = new Map();
+  for (const member of scene.cast || []) {
+    const name = member && typeof member.name === 'string' ? member.name.trim() : '';
+    if (!name) continue;
+    let roles = Array.isArray(member.tags) ? member.tags : [];
+    if (!roles.length && member.role) {
+      // A raw script code (from before Manus): I = Instruktør, Y = Koreograf.
+      const role = member.role.trim();
+      const isCode = !NINJAS_ROLE_CATEGORIES.includes(role);
+      roles = [isCode && role.includes('I') ? 'Instruktør' : isCode && role.toUpperCase().includes('Y') ? 'Koreograf' : role];
+    }
+    roles = roles.filter((r) => r !== 'Instruktør' && r !== 'Koreograf');
+    if (!roles.length) continue;
+    const seen = onStage.get(ninjasNorm(name));
+    if (seen) seen.roles.push(...roles.filter((r) => !seen.roles.includes(r)));
+    else onStage.set(ninjasNorm(name), { name, roles });
+  }
+  return onStage;
+}
+
+// A title can hold LaTeX ("$\Lambda \lambda$"); Greek letters are the case
+// that comes up, so those become letters and the dollar signs go.
+const NINJAS_GREEK = {
+  alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', epsilon: 'ε', varepsilon: 'ε', zeta: 'ζ', eta: 'η', theta: 'θ',
+  iota: 'ι', kappa: 'κ', lambda: 'λ', mu: 'μ', nu: 'ν', xi: 'ξ', pi: 'π', rho: 'ρ', sigma: 'σ', tau: 'τ', upsilon: 'υ',
+  phi: 'φ', varphi: 'φ', chi: 'χ', psi: 'ψ', omega: 'ω', Gamma: 'Γ', Delta: 'Δ', Theta: 'Θ', Lambda: 'Λ', Xi: 'Ξ',
+  Pi: 'Π', Sigma: 'Σ', Upsilon: 'Υ', Phi: 'Φ', Psi: 'Ψ', Omega: 'Ω',
+};
+function ninjasPlainTitle(title) {
+  return title.replace(/\$([^$]*)\$/g, (whole, math) => {
+    const plain = math.replace(/\\([A-Za-z]+)\s*/g, (cmd, name) => NINJAS_GREEK[name] || cmd);
+    return plain.includes('\\') ? whole : plain; // other maths stays as written
+  });
+}
+
 // Videos and band jingles get no row (same check as Manus's manusRowIsManualMedia,
 // whose manusRowType() lets sketch/sang win over the other types).
 function ninjasSceneIsMedia(scene) {
@@ -337,41 +385,37 @@ function ninjasSceneIsMedia(scene) {
   return type === 'video' || type === 'bandsang';
 }
 
-// [{act, label, rows:[{key, title, cast, instructors, extra?}]}], in Manus's act order,
-// with the extra rows spliced in after their afterKey (null = first in the
-// act; an unknown afterKey = last in the act).
+// [{act, label, rows, all}] in Manus's act order. rows = [{key, title, cast,
+// instructors, onStage, extra?}], with the extra rows spliced in after their
+// afterKey (null = first in the act; an unknown afterKey = last in the act).
+// all = the same rows plus the videos and band jingles ({media: true, title}),
+// which the Ninjaplan needs to know who has a break.
 function ninjasBuildGroups() {
   const groups = [];
   const byAct = new Map();
   function group(act, label) {
     if (!byAct.has(act)) {
-      const g = { act, label: label || ninjasActLabel(act), rows: [] };
+      const g = { act, label: label || ninjasActLabel(act), rows: [], all: [] };
       byAct.set(act, g);
       groups.push(g);
     }
     return byAct.get(act);
   }
-  // A hidden video/jingle → the row before it, so an extra row placed after
-  // one keeps its spot.
-  const mediaAnchor = new Map();
   for (const scene of ninjasScenes()) {
     const act = ninjasActCode(scene);
     if (act === 'pool') continue; // Manus's reserved pseudo-act
-    if (ninjasSceneIsMedia(scene)) {
-      const rows = group(act, scene.actLabel).rows;
-      mediaAnchor.set(ninjasSceneKey(scene), rows.length ? rows[rows.length - 1].key : null);
-      continue;
-    }
-    group(act, scene.actLabel).rows.push({
+    const media = ninjasSceneIsMedia(scene);
+    group(act, scene.actLabel).all.push({
       key: ninjasSceneKey(scene),
-      title: scene.name || scene.title || 'Unavngivet scene',
+      title: ninjasPlainTitle(scene.name || scene.title || (media ? 'Video' : 'Unavngivet scene')),
+      media,
       cast: ninjasCastNames(scene),
       instructors: ninjasInstructors(scene),
+      onStage: ninjasOnStage(scene),
     });
   }
   const extras = (ninjasDoc ? ninjasDoc.extraRows : []).map((x) => ({
-    key: `x${x.id}`, title: x.title, cast: [], instructors: '',
-    extra: mediaAnchor.has(x.afterKey) ? { ...x, afterKey: mediaAnchor.get(x.afterKey) } : x,
+    key: `x${x.id}`, title: x.title, media: false, cast: [], instructors: '', onStage: new Map(), extra: x,
   }));
   for (const row of extras) group(row.extra.act);
   for (const g of groups) {
@@ -384,17 +428,26 @@ function ninjasBuildGroups() {
         if (after == null) {
           pos = 0;
         } else {
-          const idx = g.rows.findIndex((r) => r.key === after);
+          const idx = g.all.findIndex((r) => r.key === after);
           if (idx === -1) return true; // not placed yet — maybe next pass
           pos = idx + 1;
         }
         // Keep creation order among rows placed after the same spot.
-        while (pos < g.rows.length && g.rows[pos].extra && (g.rows[pos].extra.afterKey ?? null) === (after ?? null)) pos++;
-        g.rows.splice(pos, 0, row);
+        while (pos < g.all.length && g.all[pos].extra && (g.all[pos].extra.afterKey ?? null) === (after ?? null)) pos++;
+        g.all.splice(pos, 0, row);
         return false;
       });
     }
-    g.rows.push(...pending); // afterKey gone (scene removed from Manus)
+    g.all.push(...pending); // afterKey gone (scene removed from Manus)
+    g.rows = g.all.filter((r) => !r.media);
+    // An extra row placed after a video counts as placed after the row
+    // before it, since the video isn't on the list of places to pick.
+    for (const row of g.rows) {
+      const at = row.extra ? g.all.findIndex((r) => r.media && r.key === row.extra.afterKey) : -1;
+      if (at === -1) continue;
+      const before = g.all.slice(0, at).filter((r) => !r.media).pop();
+      row.extra = { ...row.extra, afterKey: before ? before.key : null };
+    }
   }
   return groups;
 }
@@ -419,8 +472,7 @@ async function ninjasLoad() {
     root.appendChild(ninjasMessageCard('Der er ingen revyer endnu.'));
     return;
   }
-  // The sheets wait for Manus; the Ninjaplan PDF doesn't.
-  if (ninjasActiveTab !== 'ninjaplan' && !ninjasManusVisible()) {
+  if (!ninjasManusVisible()) {
     ninjasRender();
     return;
   }
@@ -435,7 +487,7 @@ async function ninjasLoad() {
   const folder = ninjasFolder;
   const [result] = await Promise.all([
     ninjasApi('ninjas_read', {}),
-    ninjasIsCurrentFolder() || ninjasActiveTab === 'ninjaplan' ? null : ninjasLoadSnapshot(folder),
+    ninjasIsCurrentFolder() ? null : ninjasLoadSnapshot(folder),
   ]);
   // A slower read for a revy you've since switched away from is dropped.
   if (seq !== ninjasLoadSeq) return;
@@ -458,7 +510,8 @@ function ninjasApplyDoc(data) {
     micCells: obj(data.micCells),
     cues: obj(data.cues),
     extraRows: Array.isArray(data.extraRows) ? data.extraRows : [],
-    planPdf: (data.planPdf && typeof data.planPdf === 'object' && !Array.isArray(data.planPdf)) ? data.planPdf : null,
+    plan: ninjasPlanKeepUnsaved(obj(data.plan)),
+    vagter: Array.isArray(data.vagter) ? data.vagter : [],
   };
   for (const [cellId, p] of ninjasPending) {
     if (p.folder === ninjasFolder) ninjasSetLocal(cellId, p.value);
@@ -469,9 +522,7 @@ function ninjasRender() {
   const root = ninjasRoot();
   root.replaceChildren();
   ninjasRenderTabs(root);
-  if (ninjasActiveTab === 'ninjaplan') {
-    if (ninjasDoc) root.appendChild(ninjasBuildPlanCard());
-  } else if (!ninjasManusVisible()) {
+  if (!ninjasManusVisible()) {
     root.appendChild(ninjasMessageCard(ninjasConfig().pdfLinksVisibleToRevyst ? 'Rollerne er ikke frigivet endnu.' : 'Manus er ikke frigivet endnu.'));
   } else if (ninjasDoc) {
     const groups = ninjasBuildGroups();
@@ -479,6 +530,8 @@ function ninjasRender() {
       root.appendChild(ninjasMessageCard(ninjasIsCurrentFolder()
         ? 'Der er ingen scener i Manus endnu.'
         : 'Der er ingen scener gemt for denne revy.'));
+    } else if (ninjasActiveTab === 'ninjaplan') {
+      root.appendChild(ninjasBuildPlanCard(groups));
     } else if (ninjasActiveTab === 'cues') {
       root.appendChild(ninjasBuildCuesCard(groups));
     } else {
@@ -509,6 +562,7 @@ function ninjasRenderTabs(root) {
     tabs.appendChild(btn);
   }
   root.appendChild(tabs);
+  siteShowActiveTab(tabs);
 }
 
 // A sheet card's head: its title, a Print button top-centre, and its own
@@ -518,7 +572,7 @@ function ninjasCardHead(title) {
   head.appendChild(el('h2', null, title));
   const print = el('button', 'btn-small site-toolbar-control ninjas-print-btn', 'Print');
   print.type = 'button';
-  print.addEventListener('click', ninjasPrint);
+  print.addEventListener('click', () => ninjasPrint());
   head.appendChild(print);
   if (!ninjasCanEdit()) return head; // an older year below boss
   const btn = siteEditToggle(ninjasIsEditing(), ninjasToggleEditing,
@@ -528,14 +582,20 @@ function ninjasCardHead(title) {
   return head;
 }
 
-// Prints the sheet on screen (landscape, see @media print in ninjas.css),
-// always in read mode; edit mode comes back once the dialog closes.
-function ninjasPrint() {
+// Prints the sheet on screen (landscape, see @media print in ninjas.css;
+// the Ninjaplan's Plan and Person are portrait), always in read mode; edit
+// mode comes back once the dialog closes.
+function ninjasPrint(orientation) {
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
   siteCloseFieldPopup();
   ninjasPrinting = true;
   ninjasRender();
+  // Page size can't depend on what is on the page, so it is added for this
+  // print only.
+  const page = el('style', null, orientation === 'portrait' ? '@page { size: A4 portrait; margin: 12mm; }' : '');
+  document.head.appendChild(page);
   window.addEventListener('afterprint', () => {
+    page.remove();
     ninjasPrinting = false;
     ninjasRender();
   }, { once: true });
@@ -1104,13 +1164,13 @@ function ninjasOpenExtraRowModal(group, row) {
   const placement = siteCreateDropdownField(options, options.some((o) => o.value === initial) ? initial : '', 'Vælg');
   form.appendChild(siteEditField('Titel', title));
   form.appendChild(siteEditField('Placering', placement));
-  form.appendChild(el('p', 'site-muted ninjas-modal-note', 'Ekstra rækker kommer ikke fra Manus og vises både i Mikrofonplan og Cues.'));
+  form.appendChild(el('p', 'site-muted ninjas-modal-note', 'Ekstra rækker kommer ikke fra Manus og vises i både Ninjaplan, Mikrofonplan og Cues.'));
 
   actions.classList.add('ninjas-modal-actions');
   if (row) {
     const del = ninjasPillBtn('Slet', 'site-btn-danger');
     del.addEventListener('click', () => {
-      ninjasConfirm('Slet rækken?', `${row.title} og dens mikrofoner og cues fjernes.`, 'Slet', async () => {
+      ninjasConfirm('Slet rækken?', `${row.title} fjernes med det, der står om den i Ninjaplan, Mikrofonplan og Cues.`, 'Slet', async () => {
         const result = await ninjasApi('ninjas_delete_extra_row', { id: row.extra.id });
         if (!result.ok) {
           if (result.message) siteShowToast(result.message);
@@ -1144,395 +1204,13 @@ function ninjasOpenExtraRowModal(group, row) {
   title.focus();
 }
 
-// ── Ninjaplan (temporary PDF) ────────────────────────────────
-// Until the plan is built on the page: one PDF per revy (boss uploads,
-// every revyst reads), drawn page by page onto canvases with pdf.js, as
-// browsers on phones don't show a PDF inside a page. Each page is a box
-// with the page's aspect ratio, so the scroll height is right at once; a
-// page's canvas is drawn when it comes near the viewport (and again when
-// the width changes). The loaded view is kept per revy + upload, so tab
-// switches reuse it instead of downloading the file again.
-const NINJAS_PLAN_MAX_BYTES = 15 * 1024 * 1024; // mirrors ninjas_plan_max_bytes()
-let ninjasPlanUploading = false;
-// {key, folder, wrap, blob, pdf, pages:[{page, box, visible, task, renderedWidth, renderingWidth}],
-//  observer, resizeObs, failed} or null
-let ninjasPlanView = null;
-
-// Page width as % of the card (+/- in the card head). Remembered per
-// viewer, separately for phones and wider screens: 60 % by default on a
-// wide screen, the full width on a phone.
-const NINJAS_PLAN_ZOOM_STEPS = [30, 40, 50, 60, 70, 80, 90, 100];
-const NINJAS_PLAN_ZOOM_KEY = 'matrevy-ninjas-plan-zoom-'
-  + (window.matchMedia('(max-width: 719px)').matches ? 'phone' : 'wide');
-let ninjasPlanZoom = (() => {
-  let stored = NaN;
-  try { stored = Number(localStorage.getItem(NINJAS_PLAN_ZOOM_KEY)); } catch (e) { /* ignore */ }
-  if (NINJAS_PLAN_ZOOM_STEPS.includes(stored)) return stored;
-  return NINJAS_PLAN_ZOOM_KEY.endsWith('phone') ? 100 : 60;
-})();
-
-let ninjasPdfJsPromise = null;
-function ninjasLoadPdfJs() {
-  if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
-  if (!ninjasPdfJsPromise) {
-    ninjasPdfJsPromise = new Promise((resolve, reject) => {
-      const script = document.createElement('script');
-      script.src = 'js/vendor/pdf.min.js';
-      script.onload = () => {
-        if (!window.pdfjsLib) { reject(new Error('pdfjs')); return; }
-        window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'js/vendor/pdf.worker.min.js';
-        resolve(window.pdfjsLib);
-      };
-      script.onerror = () => { ninjasPdfJsPromise = null; reject(new Error('pdfjs')); };
-      document.head.appendChild(script);
-    });
-  }
-  return ninjasPdfJsPromise;
-}
-
-function ninjasPlanKey(folder, meta) {
-  return meta ? `${folder}|${meta.uploadedAt}|${meta.size}` : '';
-}
-
-// Streams the revy's PDF with the password (never at a public URL), as
-// koordLokFetchFile in koordinator.js.
-async function ninjasFetchPlan(folder) {
-  const password = ninjasResolvePassword();
-  if (!password) return { ok: false, message: '' };
-  let res;
-  try {
-    res = await fetch(SITE_API_ENDPOINT, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'ninjas_plan_file', password, folder }),
-    });
-  } catch (e) {
-    return { ok: false, message: 'Kunne ikke oprette forbindelse til serveren. Tjek din internetforbindelse.' };
-  }
-  const type = res.headers.get('Content-Type') || '';
-  if (!res.ok || type.includes('json') || type.includes('html')) {
-    return { ok: false, message: 'Kunne ikke hente PDF\'en.' };
-  }
-  const blob = await res.blob();
-  return { ok: true, blob: new Blob([blob], { type: 'application/pdf' }) };
-}
-
-function ninjasPlanDispose() {
-  const view = ninjasPlanView;
-  ninjasPlanView = null;
-  if (!view) return;
-  if (view.observer) view.observer.disconnect();
-  if (view.resizeObs) view.resizeObs.disconnect();
-  for (const p of view.pages) if (p.task) p.task.cancel();
-  if (view.pdf) view.pdf.destroy();
-}
-
-function ninjasBuildPlanCard() {
-  const meta = ninjasDoc.planPdf;
-  const card = el('section', 'card ninjas-plan-card');
-  const head = el('div', 'ninjas-card-head ninjas-plan-head');
-  head.appendChild(el('h2', null, 'Ninjaplan'));
-  if (meta) {
-    const tools = el('div', 'ninjas-plan-tools');
-    tools.appendChild(ninjasPlanZoomControls());
-    const open = el('button', 'btn-small site-toolbar-control', 'Åbn PDF');
-    open.type = 'button';
-    open.title = 'Åbn PDF\'en i browserens egen visning (print)';
-    open.addEventListener('click', ninjasPlanOpenInTab);
-    tools.appendChild(open);
-    head.appendChild(tools);
-  }
-  if (siteHasLevel('boss')) {
-    const actions = el('div', 'ninjas-plan-actions');
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.accept = 'application/pdf,.pdf';
-    input.hidden = true;
-    input.addEventListener('change', () => {
-      const file = input.files && input.files[0];
-      input.value = '';
-      if (file) ninjasPlanUpload(file);
-    });
-    const upload = el('button', 'btn-small site-toolbar-control',
-      ninjasPlanUploading ? 'Uploader…' : (meta ? 'Erstat PDF' : 'Upload PDF'));
-    upload.type = 'button';
-    upload.disabled = ninjasPlanUploading;
-    upload.addEventListener('click', () => input.click());
-    actions.appendChild(upload);
-    actions.appendChild(input);
-    if (meta) {
-      const del = el('button', 'btn-small btn-small-danger site-toolbar-control', 'Slet');
-      del.type = 'button';
-      del.disabled = ninjasPlanUploading;
-      del.addEventListener('click', ninjasPlanConfirmDelete);
-      actions.appendChild(del);
-    }
-    head.appendChild(actions);
-  }
-  card.appendChild(head);
-
-  if (!meta) {
-    ninjasPlanDispose();
-    card.appendChild(el('p', 'site-empty', 'Der er ikke uploadet en ninjaplan endnu.'));
-    return card;
-  }
-  const uploaded = typeof meta.uploadedAt === 'string' && /^\d{4}-\d{2}-\d{2}/.test(meta.uploadedAt)
-    ? ` · uploadet ${formatDaDate(meta.uploadedAt.slice(0, 10))}` : '';
-  card.appendChild(el('p', 'site-muted ninjas-plan-meta', `${meta.name || 'Ninjaplan.pdf'}${uploaded}`));
-  card.appendChild(ninjasPlanPagesEl(meta));
-  return card;
-}
-
-// The page stack for this revy's upload: the kept one if it's the same
-// (and didn't fail), else a fresh one that starts loading.
-function ninjasPlanPagesEl(meta) {
-  const key = ninjasPlanKey(ninjasFolder, meta);
-  if (ninjasPlanView && ninjasPlanView.key === key && !ninjasPlanView.failed) {
-    ninjasPlanView.wrap.style.width = `${ninjasPlanZoom}%`;
-    return ninjasPlanView.wrap;
-  }
-  ninjasPlanDispose();
-  const wrap = el('div', 'ninjas-plan-pages');
-  wrap.style.width = `${ninjasPlanZoom}%`;
-  wrap.appendChild(el('p', 'site-muted', 'Indlæser PDF…'));
-  const view = {
-    key, folder: ninjasFolder, wrap, blob: null, pdf: null, pages: [],
-    observer: null, resizeObs: null, failed: false,
-  };
-  ninjasPlanView = view;
-  ninjasPlanLoad(view);
-  return wrap;
-}
-
-// − 60 % +: changes the page stack's width in place (no re-render); the
-// stack's ResizeObserver redraws the visible pages at the new size.
-function ninjasPlanZoomControls() {
-  const group = el('div', 'ninjas-plan-zoom');
-  const minus = el('button', 'btn-small site-toolbar-control', '−');
-  minus.type = 'button';
-  minus.title = 'Mindre';
-  minus.setAttribute('aria-label', 'Zoom ud');
-  const label = el('span', 'ninjas-plan-zoom-label');
-  label.setAttribute('aria-live', 'polite');
-  const plus = el('button', 'btn-small site-toolbar-control', '+');
-  plus.type = 'button';
-  plus.title = 'Større';
-  plus.setAttribute('aria-label', 'Zoom ind');
-  const steps = NINJAS_PLAN_ZOOM_STEPS;
-  function sync() {
-    label.textContent = `${ninjasPlanZoom} %`;
-    minus.disabled = ninjasPlanZoom <= steps[0];
-    plus.disabled = ninjasPlanZoom >= steps[steps.length - 1];
-  }
-  function step(dir) {
-    const i = steps.indexOf(ninjasPlanZoom) + dir;
-    if (i < 0 || i >= steps.length) return;
-    ninjasPlanZoom = steps[i];
-    try { localStorage.setItem(NINJAS_PLAN_ZOOM_KEY, String(ninjasPlanZoom)); } catch (e) { /* ignore */ }
-    if (ninjasPlanView) ninjasPlanView.wrap.style.width = `${ninjasPlanZoom}%`;
-    sync();
-  }
-  minus.addEventListener('click', () => step(-1));
-  plus.addEventListener('click', () => step(1));
-  sync();
-  group.append(minus, label, plus);
-  return group;
-}
-
-async function ninjasPlanLoad(view) {
-  const fail = (message) => {
-    if (ninjasPlanView !== view) return;
-    view.failed = true;
-    view.wrap.replaceChildren(el('p', 'ninjas-error', message || 'Kunne ikke vise PDF\'en.'));
-  };
-  let lib;
-  let result;
-  try {
-    [lib, result] = await Promise.all([ninjasLoadPdfJs(), ninjasFetchPlan(view.folder)]);
-  } catch (e) {
-    fail('Kunne ikke indlæse PDF-visningen.');
-    return;
-  }
-  if (ninjasPlanView !== view) return;
-  if (!result.ok) { fail(result.message); return; }
-  view.blob = result.blob;
-  try {
-    const data = new Uint8Array(await result.blob.arrayBuffer());
-    // isEvalSupported: false closes CVE-2024-4367 in this pdf.js version.
-    const pdf = await lib.getDocument({ data, isEvalSupported: false }).promise;
-    if (ninjasPlanView !== view) { pdf.destroy(); return; }
-    view.pdf = pdf;
-    const pages = [];
-    for (let n = 1; n <= pdf.numPages; n++) pages.push(await pdf.getPage(n));
-    if (ninjasPlanView !== view) return;
-    ninjasPlanBuildPages(view, pages);
-  } catch (e) {
-    fail();
-  }
-}
-
-function ninjasPlanBuildPages(view, pages) {
-  view.wrap.replaceChildren();
-  const byBox = new Map();
-  view.pages = pages.map((page, i) => {
-    const base = page.getViewport({ scale: 1 });
-    const box = el('div', 'ninjas-plan-page');
-    box.style.aspectRatio = `${base.width} / ${base.height}`;
-    box.setAttribute('role', 'img');
-    box.setAttribute('aria-label', `Side ${i + 1} af ${pages.length}`);
-    view.wrap.appendChild(box);
-    const p = { page, box, visible: false, task: null, renderedWidth: 0, renderingWidth: 0 };
-    byBox.set(box, p);
-    return p;
-  });
-  // About one screen ahead and behind is drawn before you get there.
-  view.observer = new IntersectionObserver((entries) => {
-    for (const entry of entries) {
-      const p = byBox.get(entry.target);
-      if (!p) continue;
-      p.visible = entry.isIntersecting;
-      if (p.visible) ninjasPlanRenderPage(view, p);
-    }
-  }, { rootMargin: '100% 0px' });
-  for (const p of view.pages) view.observer.observe(p.box);
-  let timer = null;
-  view.resizeObs = new ResizeObserver(() => {
-    clearTimeout(timer);
-    timer = setTimeout(() => {
-      for (const p of view.pages) if (p.visible) ninjasPlanRenderPage(view, p);
-    }, 200);
-  });
-  view.resizeObs.observe(view.wrap);
-}
-
-// Draws one page at its box's width (× device pixels, at most 2×); a
-// canvas is only swapped in once it's finished, so nothing flashes.
-function ninjasPlanRenderPage(view, p) {
-  if (ninjasPlanView !== view) return;
-  const cssWidth = p.box.clientWidth;
-  if (!cssWidth) return; // detached (another tab) or not laid out yet
-  const width = Math.round(cssWidth * Math.min(window.devicePixelRatio || 1, 2));
-  if (p.renderedWidth === width || p.renderingWidth === width) return;
-  if (p.task) p.task.cancel();
-  const base = p.page.getViewport({ scale: 1 });
-  const viewport = p.page.getViewport({ scale: width / base.width });
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = Math.round(viewport.height);
-  const task = p.page.render({ canvasContext: canvas.getContext('2d'), viewport });
-  p.task = task;
-  p.renderingWidth = width;
-  task.promise.then(() => {
-    if (p.task !== task) return;
-    p.task = null;
-    p.renderingWidth = 0;
-    p.renderedWidth = width;
-    p.box.replaceChildren(canvas);
-  }, () => {
-    // Cancelled (a newer width) or failed; the next intersection retries.
-    if (p.task !== task) return;
-    p.task = null;
-    p.renderingWidth = 0;
-  });
-}
-
-function ninjasSaveBlob(blob, name) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10 * 1000);
-}
-
-// The window is opened synchronously (inside the click) so popup blockers
-// allow it, then pointed at the blob; on iOS the file opens in this tab
-// instead (siteIsIos), as koordLokOpenFile.
-async function ninjasPlanOpenInTab() {
-  const meta = ninjasDoc && ninjasDoc.planPdf;
-  if (!meta) return;
-  const folder = ninjasFolder;
-  const sameTab = siteIsIos();
-  const win = sameTab ? null : window.open('', '_blank');
-  const view = ninjasPlanView;
-  let blob = view && view.key === ninjasPlanKey(folder, meta) ? view.blob : null;
-  if (!blob) {
-    const result = await ninjasFetchPlan(folder);
-    if (!result.ok) {
-      if (win) win.close();
-      if (result.message) siteShowToast(result.message);
-      return;
-    }
-    blob = result.blob;
-  }
-  const url = URL.createObjectURL(blob);
-  if (sameTab) { window.location.href = url; return; }
-  if (win) win.location.replace(url);
-  else ninjasSaveBlob(blob, meta.name || 'Ninjaplan.pdf');
-  setTimeout(() => URL.revokeObjectURL(url), 60 * 1000);
-}
-
-function ninjasReadAsBase64(file) { // copy of koordLokReadAsBase64
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const s = String(reader.result || '');
-      resolve(s.slice(s.indexOf(',') + 1));
-    };
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-  });
-}
-
-async function ninjasPlanUpload(file) {
-  if (ninjasPlanUploading) return;
-  if (!/\.pdf$/i.test(file.name)) { siteShowToast('Kun PDF-filer kan uploades.'); return; }
-  if (file.size > NINJAS_PLAN_MAX_BYTES) { siteShowToast('Filen er for stor. Maks. 15 MB.'); return; }
-  const folder = ninjasFolder;
-  ninjasPlanUploading = true;
-  if (ninjasActiveTab === 'ninjaplan') ninjasRender();
-  let result;
-  try {
-    const contentBase64 = await ninjasReadAsBase64(file);
-    result = await ninjasApi('ninjas_upload_plan', { name: file.name, contentBase64 }, folder);
-  } catch (e) {
-    result = { ok: false, message: `Kunne ikke læse ${file.name}.` };
-  }
-  ninjasPlanUploading = false;
-  if (!result.ok) {
-    if (result.message) siteShowToast(result.message);
-  } else if (folder === ninjasFolder) {
-    ninjasApplyDoc(result.data);
-    siteShowToast('Ninjaplanen er uploadet.');
-  }
-  if (ninjasActiveTab === 'ninjaplan') ninjasRender();
-}
-
-function ninjasPlanConfirmDelete() {
-  const folder = ninjasFolder;
-  ninjasConfirm('Slet ninjaplanen?', 'PDF\'en fjernes for alle.', 'Slet', async () => {
-    const result = await ninjasApi('ninjas_delete_plan', {}, folder);
-    if (!result.ok) {
-      if (result.message) siteShowToast(result.message);
-      return false;
-    }
-    if (folder === ninjasFolder) {
-      ninjasApplyDoc(result.data);
-      if (ninjasActiveTab === 'ninjaplan') ninjasRender();
-    }
-    return true;
-  });
-}
-
 // ── Init ─────────────────────────────────────────────────────
 function ninjasInit() {
   const root = ninjasRoot();
   if (!root) return;
-  if (typeof siteRegisterUnsavedCheck === 'function') siteRegisterUnsavedCheck(() => ninjasPending.size > 0);
+  if (typeof siteRegisterUnsavedCheck === 'function') siteRegisterUnsavedCheck(() => ninjasPending.size > 0 || ninjasPlanIsSaving());
   window.addEventListener('beforeunload', (e) => {
-    if (!ninjasPending.size) return;
+    if (!ninjasPending.size && !ninjasPlanIsSaving()) return;
     e.preventDefault();
     e.returnValue = '';
   });

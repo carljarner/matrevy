@@ -229,7 +229,26 @@ async function fillWithContent(dir, server) {
     },
     async ninjas() {
       await call('ninjas_upsert_extra_row', { folder, row: { title: 'Pause', act: '1', afterKey: null } });
-      await call('ninjas_upload_plan', { folder, name: 'Plan.pdf', contentBase64: pdf });
+      const scene = readData('scenes').acts.flatMap((act) => act.scenes || []).find((s) => s.schedulable !== false && !/^pool/.test(s.id));
+      if (!scene) return; // between two productions
+      const rowKey = scene.uid || 'id:' + scene.id;
+      const id = (n) => `${n}`.padStart(16, 'a');
+      const row = (n, name) => call('ninjas_plan_upsert_row', { folder, rowKey, list: 'ind', create: true, row: { id: id(n), name, people: ['Test', 'Band'], note: 'Note' } }, 'revyst');
+      await row(1, 'Bord');
+      await row(2, 'Stol');
+      await row(3, 'Lampe');
+      await call('ninjas_plan_reorder', { folder, rowKey, list: 'ind', order: [id(2), id(1), id(3)] }, 'revyst');
+      await call('ninjas_plan_copy_list', { folder, rowKey }, 'revyst');
+      await call('ninjas_plan_delete_row', { folder, rowKey, list: 'ind', id: id(3) }, 'revyst');
+      const figure = { color: 'blue', x: 200, y: 100, w: 60, h: 30, rot: 15, text: 'Test', itemIds: [id(1)] };
+      await call('ninjas_plan_save_stage', { folder, rowKey, remove: [], set: [
+        { ...figure, id: id(4), type: 'box' }, { ...figure, id: id(5), type: 'circle' }, { ...figure, id: id(6), type: 'text', h: 14 },
+        { id: id(7), type: 'arrow', color: 'red', points: [100, 100, 150, 120] }, { id: id(8), type: 'pen', color: 'black', points: [90, 90, 95, 99, 120, 80] }] }, 'revyst');
+      await call('ninjas_set_cue', { folder, rowKey, field: 'taeppe', value: 'Lukket' }, 'revyst');
+      const act = scene.id.split('-')[0];
+      const { vagter } = await call('ninjas_plan_save_vagt', { folder, vagt: { act, type: 'taeppe', name: 'Test', fromKey: rowKey, toKey: null } }, 'revyst');
+      await call('ninjas_plan_save_vagt', { folder, vagt: { act, type: 'brand', name: 'Test', fromKey: null, toKey: null } }, 'revyst');
+      if (vagter) await call('ninjas_plan_delete_vagt', { folder, id: vagter[0].id }, 'revyst');
     },
     async koordinator() {
       await call('lokaler_upload_file', { name: 'Blanket.pdf', contentBase64: pdf });

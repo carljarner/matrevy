@@ -5122,7 +5122,7 @@ function renderRollefordelingTab() {
 // nobody is cast in yet ("Revyst" unticked): no personal manuscript,
 // ignored by Øveplan. An explicit `placeholder` wins; otherwise the
 // built-in list decides. Duplicated verbatim in scripts/generate-pdfs.js and
-// js/schedule.js (and koordinator.js's roster filter).
+// js/schedule.js (and koordinator.js's and ninjaplan.js's name lists).
 const CAST_PLACEHOLDER_RE = /^(skuespiller|danser|sanger|rapper|revyst|statist|statister|ninja|kor|korsanger|tba|nn|\?+)(\s*\d+)?$/i;
 function castIsPlaceholder(entry) {
   if (!entry) return false;

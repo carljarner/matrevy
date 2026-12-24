@@ -636,12 +636,13 @@ if (isset($REKVISIT_ACTIONS[$action])) {
   handle_rekvisit($action, $rekvisitFolder, $body, $rekvisitIsBoss);
 }
 
-// ── Ninjas, Mics & Cues actions (mic plan + cue sheet per revy) ──
+// ── Ninjas, Mics & Cues actions (ninjaplan, mic plan + cue sheet per revy) ──
 // Names per scene, so it lives in the private NINJAS_DATA_DIR. Fully open
 // at the revyst tier for the current production (the page's Rediger
 // toggle is UI only); one document per revy folder, and writes below boss
 // only reach the current production's (like Rekvisitten). Every write
-// touches one cell, so people editing different cells never collide.
+// touches one cell or one row, so people editing different ones never
+// collide.
 $NINJAS_ACTIONS = [
   'ninjas_read'             => 'revyst',
   'ninjas_set_mic_cell'     => 'revyst', // one {rowKey, micId} cell; '' clears
@@ -649,17 +650,21 @@ $NINJAS_ACTIONS = [
   'ninjas_save_mics'        => 'revyst', // full replace of the mic columns
   'ninjas_upsert_extra_row' => 'revyst', // a hand-added row (Bandintro …)
   'ninjas_delete_extra_row' => 'revyst', // idempotent — also clears its cells
-  // Ninjaplan (temporary): one uploaded PDF per revy, shown as pages.
-  'ninjas_upload_plan'      => 'boss',   // replaces the revy's PDF
-  'ninjas_delete_plan'      => 'boss',   // idempotent
-  'ninjas_plan_file'        => 'revyst', // streams the PDF's bytes (not JSON)
+  // Ninjaplan: per scene who carries what in and out, and a stage drawing.
+  'ninjas_plan_upsert_row'  => 'revyst', // {rowKey, list, row:{id, …fields}, create?, afterId?}
+  'ninjas_plan_delete_row'  => 'revyst', // idempotent — also takes it off the drawing
+  'ninjas_plan_reorder'     => 'revyst', // full permutation of one list's row ids
+  'ninjas_plan_copy_list'   => 'revyst', // Rekvisit ind → an empty Rekvisit ud
+  'ninjas_plan_save_stage'  => 'revyst', // the changed and removed objects of one drawing
+  'ninjas_plan_save_vagt'   => 'revyst', // one tæppevagt/brandvagt
+  'ninjas_plan_delete_vagt' => 'revyst', // idempotent
 ];
 if (isset($NINJAS_ACTIONS[$action])) {
   if ($LEVEL_RANK[$level] < $LEVEL_RANK[$NINJAS_ACTIONS[$action]]) {
     respond(403, ['error' => 'insufficient_level']);
   }
   $ninjasFolder = rekvisit_folder_from_body($body);
-  if ($action !== 'ninjas_read' && $action !== 'ninjas_plan_file' && $LEVEL_RANK[$level] < $LEVEL_RANK['boss']
+  if ($action !== 'ninjas_read' && $LEVEL_RANK[$level] < $LEVEL_RANK['boss']
       && $ninjasFolder !== manus_current_production_folder()) {
     respond(403, ['error' => 'read_only']);
   }
@@ -6691,10 +6696,12 @@ function handle_rekvisit($action, $folder, $body, $isBoss) {
 // ── Ninjas, Mics & Cues datastore (private, local files under NINJAS_DATA_DIR) ──
 //   NINJAS_DATA_DIR/<folder>/ninjas.json
 //     {mics:[{id, name, label, color}], micCells:{<rowKey>:{<micId>: text}},
-//      cues:{<rowKey>:{instruktoer, startCue, giverCue, slutCue, note}},
-//      extraRows:[{id, act, afterKey, title}], planPdf:{name, size, uploadedAt}|null,
+//      cues:{<rowKey>:{instruktoer, startCue, giverCue, slutCue, note, taeppe}},
+//      extraRows:[{id, act, afterKey, title}],
+//      plan:{<rowKey>:{ind:[row], ud:[row], stage:[object]}},
+//        row = {id, name, people:[name], note}, object = see ninjas_stage_object()
+//      vagter:[{id, act, type:'taeppe'|'brand', name, fromKey, toKey}],
 //      updatedAt}
-//   NINJAS_DATA_DIR/<folder>/ninjaplan.pdf  (the Ninjaplan tab's PDF, temporary)
 // Rows themselves come from scenes.json on the client; a rowKey is a
 // scene's permanent uid ('s…' for a scene made in Manus, 'sub:<id>' for one
 // chosen from the upload pool, or 'id:<act-number>' for a legacy scene
@@ -6720,7 +6727,9 @@ function ninjas_colors() {
 }
 
 function ninjas_cue_fields() {
-  return ['instruktoer', 'startCue', 'giverCue', 'slutCue', 'note'];
+  // taeppe is the Ninjaplan's "Tæppe"; the others are the Cues sheet's (the
+  // Ninjaplan's "Cue" is giverCue).
+  return ['instruktoer', 'startCue', 'giverCue', 'slutCue', 'note', 'taeppe'];
 }
 
 function ninjas_valid_id($id) {
@@ -6758,16 +6767,16 @@ function ninjas_default_mics() {
 }
 
 function ninjas_default_doc() {
-  return ['mics' => ninjas_default_mics(), 'micCells' => [], 'cues' => [], 'extraRows' => [], 'planPdf' => null, 'updatedAt' => null];
+  return ['mics' => ninjas_default_mics(), 'micCells' => [], 'cues' => [], 'extraRows' => [], 'plan' => [], 'vagter' => [], 'updatedAt' => null];
 }
 
 function ninjas_normalize_doc($doc) {
   if (!is_array($doc)) return ninjas_default_doc();
   if (!is_array($doc['mics'] ?? null)) $doc['mics'] = ninjas_default_mics();
-  foreach (['micCells', 'cues', 'extraRows'] as $key) {
+  foreach (['micCells', 'cues', 'extraRows', 'plan', 'vagter'] as $key) {
     if (!is_array($doc[$key] ?? null)) $doc[$key] = [];
   }
-  if (!is_array($doc['planPdf'] ?? null)) $doc['planPdf'] = null;
+  unset($doc['planPdf']); // the uploaded PDF that came before the plan
   return $doc;
 }
 
@@ -6794,7 +6803,8 @@ function ninjas_respond_doc($folder, $doc) {
     'micCells' => (object) $doc['micCells'],
     'cues' => (object) $doc['cues'],
     'extraRows' => array_values($doc['extraRows']),
-    'planPdf' => $doc['planPdf'] ?? null,
+    'plan' => (object) $doc['plan'],
+    'vagter' => array_values($doc['vagter']),
     'updatedAt' => $doc['updatedAt'] ?? null,
   ]);
 }
@@ -6928,74 +6938,295 @@ function ninjas_delete_extra_row($folder, $body) {
       if (($r['afterKey'] ?? null) === $rowKey) $r['afterKey'] = $deletedAfter;
     }
     unset($r);
-    unset($doc['micCells'][$rowKey], $doc['cues'][$rowKey]);
+    foreach ($doc['vagter'] as &$v) {
+      if (($v['fromKey'] ?? null) === $rowKey) $v['fromKey'] = $deletedAfter;
+      if (($v['toKey'] ?? null) === $rowKey) $v['toKey'] = $deletedAfter;
+    }
+    unset($v);
+    unset($doc['micCells'][$rowKey], $doc['cues'][$rowKey], $doc['plan'][$rowKey]);
     return $doc;
   });
   ninjas_respond_doc($folder, $doc);
 }
 
-// ── Ninjaplan PDF (temporary, until the plan is built on the page) ──
-// One PDF per revy at <folder>/ninjaplan.pdf; its metadata is the doc's
-// planPdf. Same checks as lokaler_upload_file().
+// ── Ninjaplan ────────────────────────────────────────────────
+// Per scene (or extra row) two lists, Rekvisit ind and Rekvisit ud, and a
+// stage drawing. A row's id is made by the page, so a new row can be edited
+// before the server has answered. Every action answers with that scene's
+// plan as it is now.
 
-function ninjas_plan_max_bytes() {
-  return 15 * 1024 * 1024;
-}
-
-function ninjas_plan_path($folder) {
-  return ninjas_dir() . '/' . $folder . '/ninjaplan.pdf';
-}
-
-// {name, contentBase64}. The file is written first (outside the lock),
-// then recorded; a new upload replaces the old one.
-function ninjas_upload_plan($folder, $body) {
-  $name = is_string($body['name'] ?? null) ? trim(str_replace(['/', '\\', "\0"], '-', $body['name'])) : '';
-  if ($name === '' || mb_strlen($name) > 200) respond(400, ['error' => 'invalid_shape']);
-  if (strtolower(pathinfo($name, PATHINFO_EXTENSION)) !== 'pdf') respond(400, ['error' => 'bad_extension']);
-  $raw = base64_decode((string) ($body['contentBase64'] ?? ''), true);
-  if ($raw === false || $raw === '') respond(400, ['error' => 'invalid_content']);
-  if (strlen($raw) > ninjas_plan_max_bytes()) respond(413, ['error' => 'too_large']);
-  if (substr($raw, 0, 5) !== '%PDF-') respond(400, ['error' => 'not_a_pdf']);
-
-  $dir = ninjas_dir() . '/' . $folder;
-  if (!is_dir($dir) && !@mkdir($dir, 0775, true) && !is_dir($dir)) {
-    respond(500, ['error' => 'ninjas_storage_unavailable']);
+function ninjas_plan_scene($doc, $rowKey) {
+  $scene = $doc['plan'][$rowKey] ?? null;
+  $out = [];
+  foreach (['ind', 'ud', 'stage'] as $key) {
+    $out[$key] = (is_array($scene) && is_array($scene[$key] ?? null)) ? array_values($scene[$key]) : [];
   }
-  $path = ninjas_plan_path($folder);
-  $tmp = $path . '.tmp';
-  if (@file_put_contents($tmp, $raw) === false || !@rename($tmp, $path)) {
-    @unlink($tmp);
-    respond(500, ['error' => 'ninjas_storage_unavailable']);
+  return $out;
+}
+
+// An empty scene takes no space in the file.
+function ninjas_plan_put_scene(&$doc, $rowKey, $scene) {
+  if ($scene['ind'] || $scene['ud'] || $scene['stage']) $doc['plan'][$rowKey] = $scene;
+  else unset($doc['plan'][$rowKey]);
+}
+
+function ninjas_plan_row_key($body) {
+  $rowKey = $body['rowKey'] ?? null;
+  if (!ninjas_valid_row_key($rowKey)) respond(400, ['error' => 'invalid_shape']);
+  return $rowKey;
+}
+
+function ninjas_plan_list($body) {
+  $list = $body['list'] ?? null;
+  if ($list !== 'ind' && $list !== 'ud') respond(400, ['error' => 'invalid_shape']);
+  return $list;
+}
+
+// Locked change of one scene's plan; $change gets it and returns the new one.
+function ninjas_plan_mutate_scene($folder, $rowKey, $change) {
+  $doc = ninjas_mutate($folder, function ($doc) use ($rowKey, $change) {
+    ninjas_plan_put_scene($doc, $rowKey, $change(ninjas_plan_scene($doc, $rowKey)));
+    return $doc;
+  });
+  respond(200, ['ok' => true, 'rowKey' => $rowKey, 'scene' => ninjas_plan_scene($doc, $rowKey)]);
+}
+
+// The fields that were sent, checked: name, people, note.
+function ninjas_plan_row_fields($rowIn) {
+  $fields = [];
+  foreach (['name' => 300, 'note' => 500] as $key => $max) {
+    if (!array_key_exists($key, $rowIn)) continue;
+    if (!is_string($rowIn[$key]) || mb_strlen($rowIn[$key]) > $max) respond(400, ['error' => 'invalid_shape']);
+    $fields[$key] = trim($rowIn[$key]);
   }
-  $meta = ['name' => $name, 'size' => strlen($raw), 'uploadedAt' => date('c')];
-  $doc = ninjas_mutate($folder, function ($doc) use ($meta) {
-    $doc['planPdf'] = $meta;
-    return $doc;
-  });
-  ninjas_respond_doc($folder, $doc);
+  if (array_key_exists('people', $rowIn)) {
+    if (!is_array($rowIn['people']) || count($rowIn['people']) > 60) respond(400, ['error' => 'invalid_shape']);
+    $fields['people'] = [];
+    foreach ($rowIn['people'] as $name) {
+      if (!is_string($name) || trim($name) === '' || mb_strlen($name) > 60) respond(400, ['error' => 'invalid_shape']);
+      if (!in_array(trim($name), $fields['people'], true)) $fields['people'][] = trim($name);
+    }
+  }
+  return $fields;
 }
 
-function ninjas_delete_plan($folder, $body) {
-  $doc = ninjas_mutate($folder, function ($doc) {
-    $doc['planPdf'] = null;
-    return $doc;
+// {rowKey, list, row:{id, …fields}, create?, afterId?} — merges the sent
+// fields into the row, or makes it (create) after afterId (none = last). An
+// edit of a row someone else has deleted is a 404, so it doesn't come back
+// half empty.
+function ninjas_plan_upsert_row($folder, $body) {
+  $rowKey = ninjas_plan_row_key($body);
+  $list = ninjas_plan_list($body);
+  $rowIn = $body['row'] ?? null;
+  $id = is_array($rowIn) ? ($rowIn['id'] ?? null) : null;
+  $afterId = $body['afterId'] ?? null;
+  if (!ninjas_valid_id($id) || ($afterId !== null && !ninjas_valid_id($afterId))) respond(400, ['error' => 'invalid_shape']);
+  $fields = ninjas_plan_row_fields($rowIn);
+  $create = ($body['create'] ?? false) === true;
+
+  ninjas_plan_mutate_scene($folder, $rowKey, function ($scene) use ($list, $id, $fields, $create, $afterId) {
+    foreach ($scene[$list] as $i => $row) {
+      if (($row['id'] ?? null) !== $id) continue;
+      $scene[$list][$i] = array_merge($row, $fields);
+      return $scene;
+    }
+    if (!$create) respond(404, ['error' => 'not_found']);
+    if (count($scene[$list]) >= 100) respond(400, ['error' => 'too_many']);
+    $insertAt = count($scene[$list]);
+    foreach ($scene[$list] as $i => $row) {
+      if ($afterId !== null && ($row['id'] ?? null) === $afterId) $insertAt = $i + 1;
+    }
+    $new = array_merge(['id' => $id, 'name' => '', 'people' => [], 'note' => ''], $fields);
+    array_splice($scene[$list], $insertAt, 0, [$new]);
+    return $scene;
   });
-  @unlink(ninjas_plan_path($folder));
-  ninjas_respond_doc($folder, $doc);
 }
 
-// Streams the PDF (fetched with the password, never at a public URL).
-function ninjas_plan_file($folder, $body) {
-  $meta = ninjas_load($folder)['planPdf'];
-  $path = ninjas_plan_path($folder);
-  if (!is_array($meta) || !is_file($path)) respond(404, ['error' => 'not_found']);
-  $name = (string) ($meta['name'] ?? 'Ninjaplan.pdf');
-  $asciiName = preg_replace('/[^A-Za-z0-9._ -]/', '_', $name);
-  header('Content-Type: application/pdf');
-  header('Content-Length: ' . filesize($path));
-  header('Content-Disposition: inline; filename="' . $asciiName . '"; filename*=UTF-8\'\'' . rawurlencode($name));
-  readfile($path);
-  exit;
+function ninjas_plan_delete_row($folder, $body) {
+  $rowKey = ninjas_plan_row_key($body);
+  $list = ninjas_plan_list($body);
+  $id = $body['id'] ?? null;
+  if (!ninjas_valid_id($id)) respond(400, ['error' => 'invalid_shape']);
+  ninjas_plan_mutate_scene($folder, $rowKey, function ($scene) use ($list, $id) {
+    $scene[$list] = array_values(array_filter($scene[$list], function ($row) use ($id) {
+      return ($row['id'] ?? null) !== $id;
+    }));
+    // The drawing's boxes point at Rekvisit ind's rows. One that only stood
+    // for this row goes with it.
+    $stage = [];
+    foreach ($scene['stage'] as $object) {
+      $ids = $object['itemIds'] ?? [];
+      if (in_array($id, $ids, true)) {
+        $object['itemIds'] = array_values(array_diff($ids, [$id]));
+        if (!$object['itemIds'] && ($object['text'] ?? '') === '') continue;
+      }
+      $stage[] = $object;
+    }
+    $scene['stage'] = $stage;
+    return $scene;
+  });
+}
+
+function ninjas_plan_reorder($folder, $body) {
+  $rowKey = ninjas_plan_row_key($body);
+  $list = ninjas_plan_list($body);
+  $order = $body['order'] ?? null;
+  if (!is_array($order)) respond(400, ['error' => 'invalid_shape']);
+  foreach ($order as $id) {
+    if (!ninjas_valid_id($id)) respond(400, ['error' => 'invalid_shape']);
+  }
+  ninjas_plan_mutate_scene($folder, $rowKey, function ($scene) use ($list, $order) {
+    $byId = array_column($scene[$list], null, 'id');
+    if (count($order) !== count($byId) || count(array_unique($order)) !== count($order)
+        || array_diff($order, array_map('strval', array_keys($byId)))) {
+      respond(409, ['error' => 'stale_rows']);
+    }
+    $scene[$list] = array_map(function ($id) use ($byId) { return $byId[$id]; }, $order);
+    return $scene;
+  });
+}
+
+// Most props are carried out again by somebody, so an empty Rekvisit ud can
+// start as a copy of Rekvisit ind.
+function ninjas_plan_copy_list($folder, $body) {
+  $rowKey = ninjas_plan_row_key($body);
+  ninjas_plan_mutate_scene($folder, $rowKey, function ($scene) {
+    if ($scene['ud']) respond(409, ['error' => 'stale_rows']);
+    foreach ($scene['ind'] as $row) {
+      // The note is about carrying it in.
+      $scene['ud'][] = ['id' => ninjas_id(), 'name' => $row['name'] ?? '', 'people' => $row['people'] ?? [], 'note' => ''];
+    }
+    return $scene;
+  });
+}
+
+// Mirrors NINJA_STAGE_COLORS in js/ninja-stage.js.
+function ninjas_stage_colors() {
+  return ['black', 'grey', 'blue', 'green', 'yellow', 'red', 'brown'];
+}
+
+// One object on a stage drawing, rebuilt from known fields only; null if it
+// isn't one. Coordinates are the drawing's own (about 490 x 200), kept a
+// little outside it at most:
+//   box|circle|text: x, y (centre), w, h, rot (degrees); a text's size is h
+//   arrow:           points [x1, y1, x2, y2]
+//   pen:             points [x, y, x, y, …]
+// text is the label, itemIds the Rekvisit ind rows whose numbers it shows.
+function ninjas_stage_object($in) {
+  if (!is_array($in) || !ninjas_valid_id($in['id'] ?? null)) return null;
+  $type = $in['type'] ?? null;
+  $color = $in['color'] ?? null;
+  if (!in_array($type, ['box', 'circle', 'text', 'arrow', 'pen'], true)
+      || !in_array($color, ninjas_stage_colors(), true)) return null;
+  $number = function ($value, $min, $max) {
+    if (!is_int($value) && !is_float($value)) return null;
+    return round(max($min, min($max, (float) $value)), 1);
+  };
+  $out = ['id' => $in['id'], 'type' => $type, 'color' => $color];
+  if ($type === 'arrow' || $type === 'pen') {
+    $points = $in['points'] ?? null;
+    if (!is_array($points) || count($points) < 4 || count($points) > 1200 || count($points) % 2
+        || ($type === 'arrow' && count($points) !== 4)) return null;
+    $out['points'] = [];
+    foreach (array_values($points) as $value) {
+      $value = $number($value, -100, 600);
+      if ($value === null) return null;
+      $out['points'][] = $value;
+    }
+    return $out;
+  }
+  foreach (['x' => [-100, 600], 'y' => [-100, 400], 'w' => [4, 600], 'h' => [4, 400], 'rot' => [-360, 360]] as $key => [$min, $max]) {
+    $value = $number($in[$key] ?? null, $min, $max);
+    if ($value === null) return null;
+    $out[$key] = $value;
+  }
+  $text = $in['text'] ?? '';
+  $itemIds = $in['itemIds'] ?? [];
+  if (!is_string($text) || mb_strlen($text) > 120 || !is_array($itemIds) || count($itemIds) > 30) return null;
+  foreach ($itemIds as $itemId) {
+    if (!ninjas_valid_id($itemId)) return null;
+  }
+  $out['text'] = trim($text);
+  $out['itemIds'] = array_values(array_unique($itemIds));
+  return $out;
+}
+
+// {rowKey, set:[object], remove:[id]} — only what changed, so two people
+// drawing on the same scene don't erase each other's work.
+function ninjas_plan_save_stage($folder, $body) {
+  $rowKey = ninjas_plan_row_key($body);
+  $setIn = $body['set'] ?? [];
+  $remove = $body['remove'] ?? [];
+  if (!is_array($setIn) || !is_array($remove) || count($setIn) > 300 || count($remove) > 300) {
+    respond(400, ['error' => 'invalid_shape']);
+  }
+  $set = [];
+  foreach ($setIn as $object) {
+    $object = ninjas_stage_object($object);
+    if ($object === null) respond(400, ['error' => 'invalid_shape']);
+    $set[$object['id']] = $object;
+  }
+  foreach ($remove as $id) {
+    if (!ninjas_valid_id($id)) respond(400, ['error' => 'invalid_shape']);
+  }
+  ninjas_plan_mutate_scene($folder, $rowKey, function ($scene) use ($set, $remove) {
+    $stage = [];
+    foreach ($scene['stage'] as $object) {
+      $id = $object['id'] ?? '';
+      if (in_array($id, $remove, true)) continue;
+      if (isset($set[$id])) { $object = $set[$id]; unset($set[$id]); }
+      $stage[] = $object;
+    }
+    $scene['stage'] = array_merge($stage, array_values($set));
+    if (count($scene['stage']) > 300) respond(400, ['error' => 'too_many']);
+    return $scene;
+  });
+}
+
+// {vagt:{id?, act, type, name, fromKey, toKey}} — create (no id) or replace.
+// fromKey/toKey null = from the act's first scene / to its last.
+function ninjas_plan_save_vagt($folder, $body) {
+  $in = $body['vagt'] ?? null;
+  if (!is_array($in)) respond(400, ['error' => 'invalid_shape']);
+  $id = $in['id'] ?? null;
+  $name = $in['name'] ?? null;
+  $fromKey = $in['fromKey'] ?? null;
+  $toKey = $in['toKey'] ?? null;
+  if (($id !== null && !ninjas_valid_id($id)) || !ninjas_valid_act($in['act'] ?? null)
+      || !in_array($in['type'] ?? null, ['taeppe', 'brand'], true)
+      || !is_string($name) || trim($name) === '' || mb_strlen($name) > 60
+      || ($fromKey !== null && !ninjas_valid_row_key($fromKey))
+      || ($toKey !== null && !ninjas_valid_row_key($toKey))) {
+    respond(400, ['error' => 'invalid_shape']);
+  }
+  $saved = ['id' => $id ?? ninjas_id(), 'act' => $in['act'], 'type' => $in['type'], 'name' => trim($name),
+    'fromKey' => $fromKey, 'toKey' => $toKey];
+  $doc = ninjas_mutate($folder, function ($doc) use ($id, $saved) {
+    if ($id === null) {
+      if (count($doc['vagter']) >= 100) respond(400, ['error' => 'too_many']);
+      $doc['vagter'][] = $saved;
+      return $doc;
+    }
+    foreach ($doc['vagter'] as $i => $vagt) {
+      if (($vagt['id'] ?? null) !== $id) continue;
+      $doc['vagter'][$i] = $saved;
+      return $doc;
+    }
+    respond(404, ['error' => 'not_found']);
+  });
+  respond(200, ['ok' => true, 'vagter' => array_values($doc['vagter'])]);
+}
+
+function ninjas_plan_delete_vagt($folder, $body) {
+  $id = $body['id'] ?? null;
+  if (!ninjas_valid_id($id)) respond(400, ['error' => 'invalid_shape']);
+  $doc = ninjas_mutate($folder, function ($doc) use ($id) {
+    $doc['vagter'] = array_values(array_filter($doc['vagter'], function ($vagt) use ($id) {
+      return ($vagt['id'] ?? null) !== $id;
+    }));
+    return $doc;
+  });
+  respond(200, ['ok' => true, 'vagter' => array_values($doc['vagter'])]);
 }
 
 function handle_ninjas($action, $folder, $body) {
@@ -7006,9 +7237,13 @@ function handle_ninjas($action, $folder, $body) {
     case 'ninjas_save_mics':        return ninjas_save_mics($folder, $body);
     case 'ninjas_upsert_extra_row': return ninjas_upsert_extra_row($folder, $body);
     case 'ninjas_delete_extra_row': return ninjas_delete_extra_row($folder, $body);
-    case 'ninjas_upload_plan':      return ninjas_upload_plan($folder, $body);
-    case 'ninjas_delete_plan':      return ninjas_delete_plan($folder, $body);
-    case 'ninjas_plan_file':        return ninjas_plan_file($folder, $body);
+    case 'ninjas_plan_upsert_row':  return ninjas_plan_upsert_row($folder, $body);
+    case 'ninjas_plan_delete_row':  return ninjas_plan_delete_row($folder, $body);
+    case 'ninjas_plan_reorder':     return ninjas_plan_reorder($folder, $body);
+    case 'ninjas_plan_copy_list':   return ninjas_plan_copy_list($folder, $body);
+    case 'ninjas_plan_save_stage':  return ninjas_plan_save_stage($folder, $body);
+    case 'ninjas_plan_save_vagt':   return ninjas_plan_save_vagt($folder, $body);
+    case 'ninjas_plan_delete_vagt': return ninjas_plan_delete_vagt($folder, $body);
   }
   respond(400, ['error' => 'unknown_action']);
 }

@@ -1,0 +1,850 @@
+/* =========================================================
+   Matematikrevyen – the Ninjaplan tab (ninjas.html, ninjaplan.js and
+   ninja-stage.js). The page's shared parts are in ninjas.css.
+   719px is the site-wide mobile breakpoint.
+   ========================================================= */
+
+/* --- Card head: title left, view + Print centred, pencil right ----- */
+.ninjaplan-tools {
+  grid-column: 2;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+/* Equally wide buttons, whatever their text. */
+.ninjaplan-tools .site-segmented {
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+}
+
+.ninjaplan-tools .site-segmented > button {
+  justify-content: center;
+  height: 2rem;
+}
+
+/* The plan is long, so its pencil stays under the site's header. */
+.ninjaplan-view-plan .ninjaplan-head {
+  position: sticky;
+  top: 56px;
+  z-index: 5;
+  padding: 0.5rem 0;
+  margin: -0.5rem 0 0.75rem;
+  background: var(--surface);
+  box-shadow: 0 1px 0 0 var(--border);
+}
+
+/* Two rows on a phone, title and Print over the views and the pencil. Only
+   the second stays: the first slides in behind the site's header. */
+@media (max-width: 719px) {
+  .ninjaplan-head { grid-template-columns: 1fr auto; }
+  .ninjaplan-tools { display: contents; }
+  .ninjaplan-tools .ninjas-print-btn { grid-row: 1; grid-column: 2; }
+
+  .ninjaplan-tools .site-segmented {
+    grid-row: 2;
+    grid-column: 1;
+    justify-self: start;
+  }
+
+  .ninjaplan-tools .site-segmented > button { padding: 0 0.5rem; }
+
+  .ninjaplan-head .ninjas-edit-btn { grid-row: 2; grid-column: 2; }
+  .ninjaplan-view-plan .ninjaplan-head { top: calc(56px - 2.75rem); }
+}
+
+/* --- An act: its heading with the shifts, then a box per scene ------ */
+.ninjaplan-act + .ninjaplan-act { margin-top: 2rem; }
+
+.ninjaplan-act-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 1.25rem;
+  margin-bottom: 0.75rem;
+}
+
+.ninjaplan-act-head h3 {
+  font-size: 1.35rem;
+  font-weight: 700;
+  margin: 0;
+  flex: 1;
+}
+
+.ninjaplan-vagt-line {
+  flex: 1 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.4rem;
+  font-size: var(--fs-sm);
+}
+
+.ninjaplan-vagt-label {
+  min-width: 4.6rem;
+  color: var(--text-muted);
+}
+
+/* What is between two scenes gives time to carry things. */
+.ninjaplan-media {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 0.75rem 0;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+.ninjaplan-media::before,
+.ninjaplan-media::after {
+  content: '';
+  flex: 1;
+  border-top: 1px dashed var(--border);
+}
+
+/* --- One scene ------------------------------------------------------ */
+.ninjaplan-box {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  margin-bottom: 1rem;
+  overflow: hidden;
+  scroll-margin-top: 7.5rem;
+}
+
+.ninjaplan-box > * {
+  padding: 0.75rem 0.9rem;
+  min-width: 0;
+}
+
+.ninjaplan-stage,
+.ninjaplan-list-ud { border-left: 1px solid var(--border); }
+.ninjaplan-list { border-top: 1px solid var(--border); }
+
+.ninjaplan-box h4 {
+  font-size: 1.15rem;
+  font-weight: 600;
+  margin: 0 0 0.4rem;
+}
+
+.ninjaplan-box h5 {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-muted);
+  margin: 0 0 0.35rem;
+}
+
+.ninjaplan-text {
+  margin: 0.25rem 0 0;
+  font-size: 0.95rem;
+  color: var(--text);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.ninjaplan-read {
+  margin: 0;
+  padding-left: 1.6rem;
+  font-size: 0.95rem;
+  overflow-wrap: anywhere;
+}
+
+.ninjaplan-read li { margin-bottom: 0.15rem; }
+
+.ninjaplan-note {
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
+}
+
+.ninjaplan-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #ffffff;
+}
+
+.ninja-stage {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.ninjaplan-stage > .ninja-stage { max-width: 30rem; }
+
+@media (max-width: 719px) {
+  .ninjaplan-box { grid-template-columns: 1fr; }
+  .ninjaplan-stage { border-left: none; border-top: 1px solid var(--border); }
+  .ninjaplan-list-ud { border-left: none; }
+}
+
+/* --- Editing a scene: the lists go below each other, one line a row -- */
+.ninjaplan-list-edit,
+.ninjaplan-panel {
+  grid-column: 1 / -1;
+  border-top: 1px solid var(--border);
+}
+
+.ninjaplan-text-edit {
+  display: grid;
+  grid-template-columns: 3.5rem 1fr;
+  align-items: baseline;
+  gap: 0.4rem;
+  font-size: 0.95rem;
+}
+
+.ninjaplan-text-edit > span {
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+.ninjaplan-stage-btn {
+  position: relative;
+  border-width: 0 0 0 1px;
+  cursor: pointer;
+  font: inherit;
+}
+
+.ninjaplan-stage-hint {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+  padding: 0.15rem 0.5rem;
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+@media (hover: hover) {
+  .ninjaplan-stage-btn:hover .ninjaplan-stage-hint {
+    color: var(--accent-warm-text);
+    border-color: var(--accent-warm);
+  }
+}
+
+.ninjaplan-stage-btn:focus-visible {
+  outline: 2px solid var(--accent-warm);
+  outline-offset: -3px;
+}
+
+.ninjaplan-item {
+  display: grid;
+  grid-template-columns: 1.1rem 1.6rem minmax(0, 5fr) minmax(0, 6fr) minmax(0, 4fr) 1.8rem;
+  align-items: start;
+  gap: 0 0.35rem;
+  padding: 0.15rem 0;
+}
+
+.ninjaplan-item + .ninjaplan-item { box-shadow: inset 0 1px 0 0 var(--border); }
+
+.ninjaplan-handle {
+  cursor: grab;
+  color: var(--neutral-border);
+  line-height: 1.8rem;
+  text-align: center;
+  user-select: none;
+  touch-action: none;
+}
+
+.ninjaplan-number {
+  line-height: 1.8rem;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.95rem;
+}
+
+.ninjaplan-item .ninjas-field {
+  font-size: 0.95rem;
+  min-height: 1.8rem;
+  width: 100%;
+}
+
+.ninjaplan-people,
+.ninjaplan-chips,
+.ninjaplan-free-names {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.ninjaplan-people { min-height: 1.8rem; }
+.ninjaplan-chips { display: contents; }
+
+.ninjaplan-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  max-width: 100%;
+  padding: 0.1rem 0.2rem 0.1rem 0.5rem;
+  font-family: inherit;
+  font-size: var(--fs-sm);
+  color: var(--text);
+  text-align: left;
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.ninjaplan-chip-warn {
+  background: var(--danger-tint);
+  border-color: var(--danger);
+  color: var(--danger-tint-text);
+}
+
+.ninjaplan-plus.site-add-plus {
+  width: 1.5rem;
+  height: 1.5rem;
+  font-size: 1rem;
+  margin: 0;
+}
+
+.ninjaplan-clash {
+  grid-column: 3 / -1;
+  color: var(--danger);
+  font-size: var(--fs-sm);
+}
+
+.ninjaplan-clash:not(:empty) { padding: 0 0 0.25rem 0.3rem; }
+
+.ninjaplan-list-tail {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.3rem 0 0 1.1rem;
+}
+
+.ninjaplan-drop-target { box-shadow: inset 0 2px 0 0 var(--accent-warm) !important; }
+
+@media (max-width: 719px) {
+  .ninjaplan-stage-btn { border-width: 1px 0 0; }
+
+  .ninjaplan-item {
+    grid-template-columns: 1.1rem 1.6rem 1fr 1.8rem;
+    padding: 0.35rem 0;
+  }
+
+  .ninjaplan-item-delete { grid-row: 1; grid-column: 4; }
+  .ninjaplan-people, .ninjaplan-item-note { grid-column: 3 / -1; }
+}
+
+/* --- Act heading while editing --------------------------------------- */
+.ninjaplan-vagt-chip {
+  padding-right: 0.5rem;
+  cursor: pointer;
+  flex-wrap: wrap;
+}
+
+.ninjaplan-vagt-clash {
+  flex-basis: 100%;
+  color: var(--danger-tint-text);
+}
+
+.ninjaplan-free-btn { cursor: pointer; }
+
+@media (hover: hover) {
+  .ninjaplan-vagt-chip:not(.ninjaplan-chip-warn):hover,
+  .ninjaplan-free-btn:hover { border-color: var(--accent-warm); background: var(--accent-warm-fill); }
+}
+
+.ninjaplan-vagt-chip:focus-visible,
+.ninjaplan-free-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* --- Before, now, after ---------------------------------------------- */
+.ninjaplan-marks {
+  display: inline-flex;
+  gap: 2px;
+  flex: none;
+}
+
+.ninjaplan-mark {
+  display: inline-block;
+  width: 0.6rem;
+  height: 0.6rem;
+  border: 1px solid var(--cat-red);
+  border-radius: 2px;
+  background: var(--cat-red);
+}
+
+.ninjaplan-mark-gap { background: linear-gradient(to top right, var(--cat-red) 50%, #ffffff 50%); }
+
+.ninjaplan-mark-free {
+  background: #ffffff;
+  border-color: var(--neutral-border);
+}
+
+.ninjaplan-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.9rem;
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+}
+
+/* --- "Hvem er fri?" --------------------------------------------------- */
+.ninjaplan-panel { background: var(--surface-2); }
+.ninjaplan-panel h5 { margin: 0; }
+.ninjaplan-panel-body { padding-top: 0.5rem; }
+
+.ninjaplan-free-group {
+  display: grid;
+  grid-template-columns: 11rem 1fr;
+  gap: 0.25rem 0.75rem;
+  margin-bottom: 0.5rem;
+}
+
+.ninjaplan-free-title {
+  font-size: var(--fs-sm);
+  line-height: 1.5rem;
+}
+
+.ninjaplan-free-btn { padding-right: 0.4rem; }
+
+@media (max-width: 719px) {
+  .ninjaplan-free-group { grid-template-columns: 1fr; }
+}
+
+/* --- Name picker ------------------------------------------------------ */
+.ninjaplan-picker {
+  width: min(21rem, calc(100vw - 1rem));
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.ninjaplan-picker-search {
+  width: 100%;
+  padding: 0.35rem 0.5rem;
+  font-size: 0.9rem;
+  color: var(--text);
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.ninjaplan-picker-search:focus {
+  outline: none;
+  border-color: var(--accent-warm);
+  box-shadow: var(--focus-ring);
+}
+
+/* 16px, or an iPhone zooms in on the field. */
+@media (max-width: 719px) {
+  .ninjaplan-picker-search { font-size: 16px; }
+}
+
+.ninjaplan-picker-list {
+  max-height: min(20rem, 45vh);
+  overflow-y: auto;
+}
+
+.ninjaplan-picker-title {
+  padding: 0.45rem 0.5rem 0.15rem;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+/* A section's title is centred between two lines. */
+.ninjaplan-picker-list > .ninjaplan-picker-title {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.3rem 0.25rem;
+  font-size: var(--fs-sm);
+}
+
+.ninjaplan-picker-list > .ninjaplan-picker-title:not(:first-child) { margin-top: 0.6rem; }
+
+.ninjaplan-picker-list > .ninjaplan-picker-title::before,
+.ninjaplan-picker-list > .ninjaplan-picker-title::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--border);
+}
+
+.ninjaplan-pick {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.ninjaplan-pick + .ninjaplan-pick { margin-top: 1px; }
+.ninjaplan-pick-name { flex: 1; }
+
+.ninjaplan-pick-note {
+  flex: 0 1 auto;
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+  text-align: right;
+}
+
+.ninjaplan-pick.site-list-selected .ninjaplan-pick-note { color: #ffffff; }
+
+.ninjaplan-pick-active { box-shadow: inset 0 0 0 2px var(--accent-warm); }
+
+/* --- Overblik --------------------------------------------------------- */
+.ninjaplan-ov-legend {
+  justify-content: center;
+  margin-bottom: 0.75rem;
+}
+
+.ninjaplan-ov-key {
+  display: inline-block;
+  min-width: 1.1rem;
+  height: 1.1rem;
+  line-height: 1.1rem;
+  text-align: center;
+  font-weight: 700;
+  color: var(--text);
+  vertical-align: middle;
+}
+
+.ninjaplan-ov-wrap { container-type: inline-size; }
+
+.ninjaplan-ov.ninjas-table {
+  --ov-cell: 1.7rem;
+  --ov-name: 7rem;
+  min-width: 0;
+}
+
+.ninjaplan-ov.ninjas-table th,
+.ninjaplan-ov.ninjas-table td { padding: 0.15rem 0.1rem; }
+
+/* The names stay at the left edge with the scenes centred in the card, so
+   their column is as wide as the space left over on the other side. */
+.ninjaplan-ov.ninjas-table .ninjas-col-title {
+  min-width: var(--ov-name);
+  min-width: max(var(--ov-name), calc((100cqw - var(--ov-cols) * var(--ov-cell)) / 2));
+  padding-left: 0.4rem;
+}
+
+.ninjaplan-ov.ninjas-table .ninjaplan-ov-act { padding-left: 0.4rem; }
+
+.ninjaplan-ov th.ninjaplan-ov-act > span {
+  position: sticky;
+  left: 7.4rem; /* right of the names */
+}
+
+.ninjaplan-ov.ninjas-table th.ninjaplan-ov-scene {
+  height: 8.35rem;
+  padding: 0 0 0.45rem; /* air between the cells and where the title starts */
+  vertical-align: bottom;
+}
+
+.ninjaplan-ov-scene > span {
+  display: block;
+  margin: 0 auto;
+  max-height: 7.7rem;
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  line-height: 1.5rem; /* less than --ov-cell, so a thick line doesn't widen its column */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ninjaplan-ov.ninjas-table .ninjaplan-ov-cell {
+  min-width: var(--ov-cell);
+  height: 1.5rem;
+  text-align: center;
+  font-size: var(--fs-xs);
+  font-weight: 700;
+}
+
+.ninjaplan-ov-on { background: #d9c3a3; }
+.ninjaplan-ov-task { background: var(--success-tint); }
+.ninjaplan-ov-vagt { background: var(--cat-blue-bg); }
+.ninjaplan-ov-key.ninjaplan-ov-clash,
+.ninjaplan-ov.ninjas-table .ninjaplan-ov-clash { box-shadow: inset 0 0 0 2px var(--danger); }
+
+/* A break since the scene before: a dashed line; a new act: a solid one. */
+.ninjaplan-ov-key.ninjaplan-ov-pause,
+.ninjaplan-ov.ninjas-table .ninjaplan-ov-pause { border-left: 2px dashed var(--neutral-border); }
+.ninjaplan-ov-key.ninjaplan-ov-pause { min-width: 0.4rem; }
+.ninjaplan-ov.ninjas-table .ninjaplan-ov-act { border-left: 2px solid var(--neutral-border); }
+
+/* The table ends before the card does, so it needs a line on the right. */
+.ninjaplan-ov.ninjas-table tr > :last-child { border-right: 2px solid var(--neutral-border); }
+
+.ninjaplan-ov-name {
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .ninjaplan-ov-name:hover { color: var(--accent-warm-text); text-decoration: underline; }
+}
+
+.ninjaplan-ov-name:focus-visible {
+  outline: none;
+  border-radius: var(--radius);
+  box-shadow: var(--focus-ring);
+}
+
+/* --- Person ------------------------------------------------------------ */
+.ninjaplan-card .ninjaplan-person-name {
+  margin: 0 0 0.75rem;
+  color: var(--text);
+  font-size: 1.35rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+.ninjaplan-person-act { margin-bottom: 1.25rem; }
+
+.ninjaplan-person-act h3 {
+  font-size: 1.15rem;
+  margin: 0 0 0.35rem;
+}
+
+.ninjaplan-person-scene {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 0.15rem 1rem;
+  padding: 0.4rem 0;
+  border-top: 1px solid var(--border);
+}
+
+.ninjaplan-person-scene h4 {
+  font-size: 1rem;
+  font-weight: 600;
+  margin: 0;
+}
+
+.ninjaplan-person-scene ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ninjaplan-person-stage { color: var(--text-muted); }
+
+/* Nothing to do here: only there for context. */
+.ninjaplan-person-idle { padding: 0.2rem 0; }
+
+.ninjaplan-person-idle h4 {
+  grid-column: 1 / -1;
+  font-size: var(--fs-sm);
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+@media (max-width: 719px) {
+  .ninjaplan-person-scene { grid-template-columns: 1fr; }
+}
+
+/* --- The drawing's editor (ninja-stage.js) ------------------------------ */
+.ninja-stage-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  margin: 0.5rem 0;
+}
+
+.ninja-stage-tools > button { height: 2rem; padding: 0 0.7rem; }
+
+/* All six tools on one line on the narrowest phone. */
+@media (max-width: 419px) {
+  .ninja-stage-tools > button { padding: 0 0.45rem; }
+}
+
+.ninja-stage-swatches {
+  display: flex;
+  gap: 0.35rem;
+}
+
+.ninja-stage-swatch {
+  width: 1.6rem;
+  height: 1.6rem;
+  border: 2px solid;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.ninja-stage-swatch-selected {
+  outline: 2px solid var(--accent-warm-text);
+  outline-offset: 2px;
+}
+
+.ninja-stage-swatch:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.login-modal p.ninja-stage-hint { margin: 0 0 0.4rem; }
+
+.ninja-stage-editing {
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  touch-action: none; /* a finger draws instead of scrolling */
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: crosshair;
+}
+
+.ninja-stage-editing:focus { outline: none; }
+.ninja-stage-editing:focus-visible { box-shadow: var(--focus-ring); }
+.ninja-stage-editing[data-tool="select"] { cursor: default; }
+.ninja-stage-editing[data-tool="select"] [data-id] { cursor: move; }
+
+.ninja-stage-outline { stroke: var(--accent-warm); pointer-events: none; }
+.ninja-stage-handle { cursor: grab; }
+.ninja-stage-handle-size { cursor: nwse-resize; }
+
+.ninja-stage-knob {
+  fill: #ffffff;
+  stroke: var(--accent-warm-text);
+}
+
+.ninja-stage-handle-turn .ninja-stage-knob { fill: var(--accent-warm); }
+
+.ninja-stage-panel {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.75rem;
+  margin-top: 0.6rem;
+}
+
+.ninja-stage-panel-off { visibility: hidden; }
+
+.ninja-stage-label {
+  flex: 1;
+  max-width: 24rem;
+  margin: 0;
+}
+
+.ninja-stage-items { margin-top: 0.75rem; }
+
+.ninja-stage-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.3rem;
+}
+
+.ninja-stage-chip {
+  padding: 0.25rem 0.55rem;
+  font-size: var(--fs-sm);
+  color: var(--text);
+  text-align: left;
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+/* Already somewhere on the drawing. */
+.ninja-stage-chip-placed { background: var(--success-tint); }
+
+.ninja-stage-chip-on {
+  background: var(--accent-warm-text);
+  border-color: var(--accent-warm-text);
+  color: #ffffff;
+}
+
+@media (hover: hover) {
+  .ninja-stage-chip:hover { border-color: var(--accent-warm); }
+}
+
+.ninja-stage-chip:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* --- Print ----------------------------------------------------------------
+   Plan and Person on A4 portrait, Overblik on landscape (ninjasPrint()).
+   Black lines like the old document, and a scene never splits over two
+   pages. */
+@media print {
+  .ninjaplan-tools { display: none !important; }
+
+  .ninjaplan-view-plan .ninjaplan-head {
+    position: static;
+    padding: 0;
+    margin: 0 0 0.4rem;
+    box-shadow: none;
+  }
+
+  .ninjaplan-card { font-size: 10pt; color: #000; }
+  .ninjaplan-act + .ninjaplan-act { margin-top: 6mm; }
+  .ninjaplan-act.ninjaplan-act-break { break-before: page; page-break-before: always; margin-top: 0; }
+  .ninjaplan-act-head { display: block; margin-bottom: 3mm; break-inside: avoid; break-after: avoid; }
+  .ninjaplan-act-head h3 { font-size: 18pt; margin-bottom: 1mm; }
+  .ninjaplan-vagt-line { display: block; font-size: 10pt; }
+  .ninjaplan-vagt-line > * + * { margin-left: 0.25em; }
+  .ninjaplan-vagt-label { color: #000; }
+
+  .ninjaplan-box {
+    grid-template-columns: 2fr 3fr;
+    border: 1px solid #000;
+    border-radius: 0;
+    margin: 0 1px 5mm 0; /* 1px, or the page edge clips the right line */
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .ninjaplan-box > * { padding: 2mm 2.5mm; }
+  .ninjaplan-stage,
+  .ninjaplan-list-ud { border-left: 1px solid #000; }
+  .ninjaplan-note { font-size: 8.5pt; color: #000; }
+  .ninjaplan-list { border-top: 1px solid #000; }
+  .ninjaplan-box h4 { font-size: 14pt; }
+  .ninjaplan-box h5 { font-size: 9.5pt; color: #000; }
+  .ninjaplan-text, .ninjaplan-read { font-size: 10pt; color: #000; }
+  .ninjaplan-stage > .ninja-stage { max-width: 100mm; }
+
+  .ninjaplan-media {
+    margin: 0 0 5mm;
+    color: #000;
+    break-after: avoid;
+  }
+
+  .ninjaplan-media:last-child { break-after: auto; }
+
+  .ninja-stage,
+  .ninjaplan-ov,
+  .ninjaplan-ov-key { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+
+  /* Sized so a cast of about 35 fits on one page. */
+  .ninjaplan-view-overblik .ninjaplan-head h2 { text-align: center; font-size: 17pt; color: #000; }
+  .ninjaplan-ov-legend { margin-bottom: 2mm; }
+  .ninjaplan-ov.ninjas-table { --ov-cell: 6.8mm; --ov-name: 22mm; width: auto; margin: 0 auto; font-size: 7.5pt; line-height: 1.1; }
+  /* On paper the whole table is centred, names and all. */
+  .ninjaplan-ov.ninjas-table .ninjas-col-title { min-width: var(--ov-name); }
+  .ninjaplan-ov.ninjas-table .ninjaplan-ov-cell { height: 3.7mm; font-size: 7pt; }
+  .ninjaplan-ov.ninjas-table.site-sheet thead th { background: #fff; }
+  .ninjaplan-ov.ninjas-table.site-sheet th,
+  .ninjaplan-ov.ninjas-table.site-sheet td { padding: 0 1px; }
+  .ninjaplan-ov.ninjas-table.site-sheet th.ninjaplan-ov-scene { height: 31mm; padding-bottom: 1.5mm; }
+  .ninjaplan-ov-scene > span { max-height: 29mm; line-height: 5mm; }
+
+  /* Tight enough for one person's whole show to fit on one page. */
+  /* Padding on top of the page's own margin, which not every browser uses. */
+  .ninjaplan-view-person { padding: 3mm 10mm 0; font-size: 8.5pt; line-height: 1.15; }
+  .ninjaplan-view-person .ninjaplan-head { display: none; } /* the name is the title */
+  .ninjaplan-card .ninjaplan-person-name { font-size: 17pt; margin: 0 0 2mm; color: #000; }
+  .ninjaplan-person-stage { color: #000; }
+  .ninjaplan-person-act { margin-bottom: 1.5mm; }
+  /* Or the space after the last act can make a blank second page. */
+  .ninjaplan-view-person, .ninjaplan-person-act:last-child { margin-bottom: 0; }
+  .ninjaplan-person-act h3 { font-size: 11pt; margin-bottom: 0.5mm; break-after: avoid; }
+  .ninjaplan-person-scene { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); border-color: #000; padding: 0.3mm 0; break-inside: avoid; }
+  .ninjaplan-person-scene h4 { font-size: 8.5pt; }
+  .ninjaplan-person-idle { padding: 0.35mm 0; }
+  .ninjaplan-person-idle h4 { font-size: 7.5pt; color: #555; }
+  .ninjaplan-person-scene .ninjaplan-note { font-size: 7.5pt; }
+}
