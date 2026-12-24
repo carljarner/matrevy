@@ -149,7 +149,7 @@ const NINJAS_CUE_COLUMNS = [
 // Each sheet has its own Rediger/Færdig toggle; only the active tab's
 // sheet is on screen, so the shared helpers read ninjasIsEditing().
 const ninjasEditing = { ninjaplan: false, mikrofonplan: false, cues: false };
-let ninjasPrinting = false; // prints always render the read-only sheet
+let ninjasPrinting = false; // prints and the Ninjaplan's PDFs always render the read-only sheet
 function ninjasIsEditing() {
   return !ninjasPrinting && ninjasCanEdit() && !!ninjasEditing[ninjasActiveTab];
 }
@@ -582,20 +582,15 @@ function ninjasCardHead(title) {
   return head;
 }
 
-// Prints the sheet on screen (landscape, see @media print in ninjas.css;
-// the Ninjaplan's Plan and Person are portrait), always in read mode; edit
-// mode comes back once the dialog closes.
-function ninjasPrint(orientation) {
+// Prints the sheet on screen (see @media print in ninjas.css), always in read
+// mode; edit mode comes back once the dialog closes. Not for the Ninjaplan,
+// which is downloaded instead (ninjaplan-pdf.js).
+function ninjasPrint() {
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
   siteCloseFieldPopup();
   ninjasPrinting = true;
   ninjasRender();
-  // Page size can't depend on what is on the page, so it is added for this
-  // print only.
-  const page = el('style', null, orientation === 'portrait' ? '@page { size: A4 portrait; margin: 12mm; }' : '');
-  document.head.appendChild(page);
   window.addEventListener('afterprint', () => {
-    page.remove();
     ninjasPrinting = false;
     ninjasRender();
   }, { once: true });

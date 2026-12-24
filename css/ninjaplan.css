@@ -4,22 +4,22 @@
    719px is the site-wide mobile breakpoint.
    ========================================================= */
 
-/* --- Card head: title left, view + Print centred, pencil right ----- */
-.ninjaplan-tools {
-  grid-column: 2;
+/* --- Card head: title left, views centred, download + pencil right -- */
+.ninjaplan-actions {
+  grid-column: 3;
+  justify-self: end;
   display: flex;
-  align-items: center;
-  gap: 0.75rem;
+  gap: 0.25rem;
 }
 
 /* Equally wide buttons, whatever their text. */
-.ninjaplan-tools .site-segmented {
+.ninjaplan-views.site-segmented {
   display: inline-grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
 }
 
-.ninjaplan-tools .site-segmented > button {
+.ninjaplan-views.site-segmented > button {
   justify-content: center;
   height: 2rem;
 }
@@ -35,22 +35,14 @@
   box-shadow: 0 1px 0 0 var(--border);
 }
 
-/* Two rows on a phone, title and Print over the views and the pencil. Only
-   the second stays: the first slides in behind the site's header. */
+/* Two rows on a phone, the title over the rest. Only the second stays: the
+   first slides in behind the site's header. */
 @media (max-width: 719px) {
   .ninjaplan-head { grid-template-columns: 1fr auto; }
-  .ninjaplan-tools { display: contents; }
-  .ninjaplan-tools .ninjas-print-btn { grid-row: 1; grid-column: 2; }
-
-  .ninjaplan-tools .site-segmented {
-    grid-row: 2;
-    grid-column: 1;
-    justify-self: start;
-  }
-
-  .ninjaplan-tools .site-segmented > button { padding: 0 0.5rem; }
-
-  .ninjaplan-head .ninjas-edit-btn { grid-row: 2; grid-column: 2; }
+  .ninjaplan-head h2 { grid-column: 1 / -1; }
+  .ninjaplan-views.site-segmented { justify-self: start; }
+  .ninjaplan-views.site-segmented > button { padding: 0 0.5rem; }
+  .ninjaplan-actions { grid-column: 2; }
   .ninjaplan-view-plan .ninjaplan-head { top: calc(56px - 2.75rem); }
 }
 
@@ -411,6 +403,16 @@
   .ninjaplan-free-group { grid-template-columns: 1fr; }
 }
 
+/* --- Person menu ------------------------------------------------------ */
+.site-list-row.ninjaplan-download-all {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.3rem;
+  border-bottom: 1px solid var(--border);
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+
 /* --- Name picker ------------------------------------------------------ */
 .ninjaplan-picker {
   width: min(21rem, calc(100vw - 1rem));
@@ -765,86 +767,190 @@
   box-shadow: var(--focus-ring);
 }
 
-/* --- Print ----------------------------------------------------------------
-   Plan and Person on A4 portrait, Overblik on landscape (ninjasPrint()).
-   Black lines like the old document, and a scene never splits over two
-   pages. */
+/* --- The PDFs (ninjaplan-pdf.js) -------------------------------------------
+   The hidden sheet each PDF is copied from, as wide as the paper inside its
+   margins (NINJAS_PDF_PAPER). Black lines like the old document. It has to
+   look the same on a phone, so what the phone rules above change is set here
+   too. Only what ninjasPdfDrawPage() can draw. */
+.ninjaplan-pdf {
+  position: fixed;
+  top: 0;
+  left: -400mm;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  font-size: 10pt;
+  color: #000;
+}
+
+.ninjaplan-pdf .ninjaplan-legend,
+.ninjaplan-pdf .ninjaplan-vagt-label,
+.ninjaplan-pdf .ninjaplan-text,
+.ninjaplan-pdf .ninjaplan-read,
+.ninjaplan-pdf .ninjaplan-note,
+.ninjaplan-pdf .ninjaplan-media,
+.ninjaplan-pdf .ninjaplan-person-stage,
+.ninjaplan-pdf .ninjaplan-box h5 { color: #000; }
+
+/* Plan */
+.ninjaplan-pdf-plan h2 { margin: 0 0 1mm; font-size: 12pt; }
+.ninjaplan-pdf .ninjaplan-act + .ninjaplan-act { margin-top: 6mm; }
+.ninjaplan-pdf .ninjaplan-act-head { display: block; margin-bottom: 3mm; }
+.ninjaplan-pdf .ninjaplan-act-head h3 { font-size: 18pt; margin-bottom: 1mm; }
+.ninjaplan-pdf .ninjaplan-vagt-line { display: block; font-size: 10pt; }
+.ninjaplan-pdf .ninjaplan-vagt-line > * + * { margin-left: 0.25em; }
+
+.ninjaplan-pdf .ninjaplan-box {
+  grid-template-columns: 2fr 3fr;
+  border: 1px solid #000;
+  border-radius: 0;
+  margin: 0 0 5mm;
+}
+
+.ninjaplan-pdf .ninjaplan-box > * { padding: 2mm 2.5mm; }
+.ninjaplan-pdf .ninjaplan-stage { border-top: none; }
+.ninjaplan-pdf .ninjaplan-stage,
+.ninjaplan-pdf .ninjaplan-list-ud { border-left: 1px solid #000; }
+.ninjaplan-pdf .ninjaplan-list { border-top: 1px solid #000; }
+.ninjaplan-pdf .ninjaplan-box h4 { font-size: 14pt; }
+.ninjaplan-pdf .ninjaplan-box h5 { font-size: 9.5pt; }
+.ninjaplan-pdf .ninjaplan-text,
+.ninjaplan-pdf .ninjaplan-read { font-size: 10pt; }
+.ninjaplan-pdf .ninjaplan-note { font-size: 8.5pt; }
+.ninjaplan-pdf .ninjaplan-stage > .ninja-stage { max-width: 100mm; }
+
+.ninjaplan-pdf .ninjaplan-read { list-style: none; }
+
+.ninjaplan-pdf-number {
+  display: inline-block;
+  width: 1.6rem;
+  margin-left: -1.6rem;
+  padding-right: 0.35em;
+  text-align: right;
+}
+
+.ninjaplan-pdf .ninjaplan-media { margin: 0 0 5mm; }
+.ninjaplan-pdf .ninjaplan-media::before,
+.ninjaplan-pdf .ninjaplan-media::after { content: none; }
+
+.ninjaplan-pdf .ninjaplan-media > span {
+  flex: 1;
+  border-top: 1px dashed var(--border);
+}
+
+/* Overblik. ninjasPdfFitOverview() sets the sizes, so the table fills the
+   page whatever the number of people and scenes. */
+.ninjaplan-pdf-overblik h2 {
+  margin: 0;
+  font-size: 15pt;
+  line-height: 1.2;
+}
+
+.ninjaplan-pdf .ninjaplan-ov-legend {
+  justify-content: flex-end;
+  margin: -6mm 0 1.5mm; /* on the title's line */
+  line-height: 5mm;
+}
+
+/* The page's sheet can scroll sideways, this one can't. */
+.ninjaplan-pdf .ninjas-table-wrap { padding: 0; overflow: visible; }
+.ninjaplan-pdf .ninjaplan-ov th.ninjaplan-ov-act > span { position: static; }
+
+.ninjaplan-pdf .ninjaplan-ov.ninjas-table {
+  table-layout: fixed;
+  width: 100%;
+  border: solid #000;
+  border-width: 1px 0 0 1px;
+  font-size: var(--ov-font);
+  line-height: 1;
+}
+
+.ninjaplan-pdf .ninjaplan-ov.ninjas-table th,
+.ninjaplan-pdf .ninjaplan-ov.ninjas-table td {
+  padding: 0;
+  color: #000;
+  font-weight: 700;
+  border: solid #000;
+  border-width: 0 1px 1px 0;
+}
+
+.ninjaplan-pdf .ninjaplan-ov.ninjas-table .ninjas-col-title {
+  position: static;
+  width: var(--ov-name);
+  min-width: 0;
+  max-width: none;
+  padding-left: 1mm;
+  white-space: nowrap;
+  background: none;
+}
+
+.ninjaplan-pdf .ninjaplan-ov.ninjas-table thead th { background: none; font-size: 8pt; }
+
+.ninjaplan-pdf .ninjaplan-ov.ninjas-table thead th.ninjaplan-ov-act:not(.ninjaplan-ov-scene) {
+  height: 5mm;
+  padding-left: 1mm;
+  vertical-align: middle;
+  font-size: 9pt;
+}
+
+.ninjaplan-pdf .ninjaplan-ov.ninjas-table th.ninjaplan-ov-scene {
+  height: auto;
+  padding: 1mm 0;
+}
+
+.ninjaplan-pdf .ninjaplan-ov-scene > span {
+  height: var(--ov-title);
+  max-height: none;
+  line-height: 1.05;
+  overflow: visible;
+  white-space: normal;
+}
+
+.ninjaplan-pdf .ninjaplan-ov.ninjas-table .ninjaplan-ov-cell {
+  min-width: 0;
+  height: var(--ov-row);
+  font-size: inherit;
+  vertical-align: middle;
+}
+
+.ninjaplan-pdf .ninjaplan-ov.ninjas-table .ninjaplan-ov-pause { border-left: 2px dashed var(--neutral-border); }
+.ninjaplan-pdf .ninjaplan-ov.ninjas-table .ninjaplan-ov-act { border-left: 2px solid var(--neutral-border); }
+
+.ninjaplan-pdf .ninjaplan-ov.ninjas-table :has(+ .ninjaplan-ov-pause),
+.ninjaplan-pdf .ninjaplan-ov.ninjas-table :has(+ .ninjaplan-ov-act) { border-right: none; }
+
+.ninjaplan-pdf .ninjaplan-ov-key.ninjaplan-ov-clash,
+.ninjaplan-pdf .ninjaplan-ov.ninjas-table .ninjaplan-ov-clash { outline: 2px solid var(--danger); }
+
+.ninjaplan-pdf .ninjaplan-ov-name { padding: 0; }
+
+/* Person: tight enough for one person's whole show to fit on one page. */
+.ninjaplan-pdf-person { font-size: 8.5pt; line-height: 1.15; }
+
+.ninjaplan-pdf .ninjaplan-person-name {
+  margin: 0 0 2mm;
+  color: #000;
+  font-size: 17pt;
+  font-weight: 700;
+  text-align: center;
+}
+
+.ninjaplan-pdf .ninjaplan-person-act { margin-bottom: 1.5mm; }
+.ninjaplan-pdf .ninjaplan-person-act:last-child { margin-bottom: 0; }
+.ninjaplan-pdf .ninjaplan-person-act h3 { font-size: 11pt; margin-bottom: 0.5mm; }
+.ninjaplan-pdf .ninjaplan-person-scene { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); border-color: #000; padding: 0.3mm 0; }
+.ninjaplan-pdf .ninjaplan-person-scene h4 { font-size: 8.5pt; }
+.ninjaplan-pdf .ninjaplan-person-idle { padding: 0.2mm 0; }
+.ninjaplan-pdf .ninjaplan-person-idle h4 { font-size: 7.5pt; line-height: 1.05; color: #555; }
+.ninjaplan-pdf .ninjaplan-person-scene .ninjaplan-note { font-size: 7.5pt; }
+
+/* The browser's own print (Cmd+P) isn't a way to print the plan any more,
+   but it shouldn't look broken either. */
 @media print {
-  .ninjaplan-tools { display: none !important; }
+  .ninjaplan-views,
+  .ninjaplan-actions { display: none !important; }
 
-  .ninjaplan-view-plan .ninjaplan-head {
-    position: static;
-    padding: 0;
-    margin: 0 0 0.4rem;
-    box-shadow: none;
-  }
+  .ninjaplan-view-plan .ninjaplan-head { position: static; box-shadow: none; }
 
-  .ninjaplan-card { font-size: 10pt; color: #000; }
-  .ninjaplan-act + .ninjaplan-act { margin-top: 6mm; }
-  .ninjaplan-act.ninjaplan-act-break { break-before: page; page-break-before: always; margin-top: 0; }
-  .ninjaplan-act-head { display: block; margin-bottom: 3mm; break-inside: avoid; break-after: avoid; }
-  .ninjaplan-act-head h3 { font-size: 18pt; margin-bottom: 1mm; }
-  .ninjaplan-vagt-line { display: block; font-size: 10pt; }
-  .ninjaplan-vagt-line > * + * { margin-left: 0.25em; }
-  .ninjaplan-vagt-label { color: #000; }
-
-  .ninjaplan-box {
-    grid-template-columns: 2fr 3fr;
-    border: 1px solid #000;
-    border-radius: 0;
-    margin: 0 1px 5mm 0; /* 1px, or the page edge clips the right line */
-    break-inside: avoid;
-    page-break-inside: avoid;
-  }
-
-  .ninjaplan-box > * { padding: 2mm 2.5mm; }
-  .ninjaplan-stage,
-  .ninjaplan-list-ud { border-left: 1px solid #000; }
-  .ninjaplan-note { font-size: 8.5pt; color: #000; }
-  .ninjaplan-list { border-top: 1px solid #000; }
-  .ninjaplan-box h4 { font-size: 14pt; }
-  .ninjaplan-box h5 { font-size: 9.5pt; color: #000; }
-  .ninjaplan-text, .ninjaplan-read { font-size: 10pt; color: #000; }
-  .ninjaplan-stage > .ninja-stage { max-width: 100mm; }
-
-  .ninjaplan-media {
-    margin: 0 0 5mm;
-    color: #000;
-    break-after: avoid;
-  }
-
-  .ninjaplan-media:last-child { break-after: auto; }
-
-  .ninja-stage,
-  .ninjaplan-ov,
-  .ninjaplan-ov-key { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-
-  /* Sized so a cast of about 35 fits on one page. */
-  .ninjaplan-view-overblik .ninjaplan-head h2 { text-align: center; font-size: 17pt; color: #000; }
-  .ninjaplan-ov-legend { margin-bottom: 2mm; }
-  .ninjaplan-ov.ninjas-table { --ov-cell: 6.8mm; --ov-name: 22mm; width: auto; margin: 0 auto; font-size: 7.5pt; line-height: 1.1; }
-  /* On paper the whole table is centred, names and all. */
-  .ninjaplan-ov.ninjas-table .ninjas-col-title { min-width: var(--ov-name); }
-  .ninjaplan-ov.ninjas-table .ninjaplan-ov-cell { height: 3.7mm; font-size: 7pt; }
-  .ninjaplan-ov.ninjas-table.site-sheet thead th { background: #fff; }
-  .ninjaplan-ov.ninjas-table.site-sheet th,
-  .ninjaplan-ov.ninjas-table.site-sheet td { padding: 0 1px; }
-  .ninjaplan-ov.ninjas-table.site-sheet th.ninjaplan-ov-scene { height: 31mm; padding-bottom: 1.5mm; }
-  .ninjaplan-ov-scene > span { max-height: 29mm; line-height: 5mm; }
-
-  /* Tight enough for one person's whole show to fit on one page. */
-  /* Padding on top of the page's own margin, which not every browser uses. */
-  .ninjaplan-view-person { padding: 3mm 10mm 0; font-size: 8.5pt; line-height: 1.15; }
-  .ninjaplan-view-person .ninjaplan-head { display: none; } /* the name is the title */
-  .ninjaplan-card .ninjaplan-person-name { font-size: 17pt; margin: 0 0 2mm; color: #000; }
-  .ninjaplan-person-stage { color: #000; }
-  .ninjaplan-person-act { margin-bottom: 1.5mm; }
-  /* Or the space after the last act can make a blank second page. */
-  .ninjaplan-view-person, .ninjaplan-person-act:last-child { margin-bottom: 0; }
-  .ninjaplan-person-act h3 { font-size: 11pt; margin-bottom: 0.5mm; break-after: avoid; }
-  .ninjaplan-person-scene { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); border-color: #000; padding: 0.3mm 0; break-inside: avoid; }
-  .ninjaplan-person-scene h4 { font-size: 8.5pt; }
-  .ninjaplan-person-idle { padding: 0.2mm 0; }
-  .ninjaplan-person-idle h4 { font-size: 7.5pt; line-height: 1.05; color: #555; }
-  .ninjaplan-person-scene .ninjaplan-note { font-size: 7.5pt; }
+  .ninjaplan-box,
+  .ninjaplan-person-scene { break-inside: avoid; }
 }

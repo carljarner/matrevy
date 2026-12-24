@@ -18,6 +18,9 @@
      an extra row or the end of an act in between gives you time.
    - On tæppevagt or brandvagt you are busy for the whole shift.
 
+   Each view can be downloaded as a PDF (ninjaplan-pdf.js), built with the
+   same functions as the page.
+
    Loaded before ninjas.js, which owns the document (ninjasDoc), the rows
    (ninjasBuildGroups), the tabs and the edit mode, and starts the page. So
    only functions and constants here, nothing that runs at load.
@@ -40,7 +43,7 @@ const NINJAS_PLAN_VAGTER = { taeppe: 'Tæppevagt', brand: 'Brandvagt' };
 // Can stand on a prop like a name, but aren't one person. "Dansere" is
 // everyone dancing in the scene (ninjasPlanIsOn).
 const NINJAS_PLAN_CROWDS = ['Band', 'Dansere'];
-// Acts that start on a new page in print, as in the old document.
+// Acts that start on a new page in the PDF, as in the old document.
 const NINJAS_PLAN_BREAK_ACTS = ['2', '3'];
 
 function ninjasPlanStored(key) {
@@ -381,8 +384,7 @@ function ninjasBuildPlanCard(groups) {
   const card = el('section', `card ninjas-sheet-card ninjaplan-card ninjaplan-view-${ninjasPlanView}`);
   const head = el('div', 'ninjas-card-head ninjaplan-head');
   head.appendChild(el('h2', null, 'Ninjaplan'));
-  const tools = el('div', 'ninjaplan-tools');
-  const views = el('div', 'site-segmented');
+  const views = el('div', 'site-segmented ninjaplan-views');
   for (const view of NINJAS_PLAN_VIEWS) {
     const btn = el('button', view.key === ninjasPlanView ? 'active' : '', view.label);
     btn.type = 'button';
@@ -394,22 +396,40 @@ function ninjasBuildPlanCard(groups) {
     }
     views.appendChild(btn);
   }
-  const print = el('button', 'btn-small site-toolbar-control ninjas-print-btn', 'Print');
-  print.type = 'button';
-  print.addEventListener('click', () => ninjasPrint(ninjasPlanView === 'overblik' ? 'landscape' : 'portrait'));
-  tools.append(views, print);
-  head.appendChild(tools);
+  head.appendChild(views);
+  const actions = el('div', 'ninjaplan-actions');
+  actions.appendChild(ninjasPlanDownloadBtn());
+  head.appendChild(actions);
   if (ninjasPlanView === 'plan' && ninjasCanEdit()) {
     const toggle = siteEditToggle(ninjasPlanIsEditing(), () => ninjasPlanKeepPlace(ninjasToggleEditing),
       { editLabel: 'Rediger Ninjaplan', doneLabel: 'Færdig' });
-    toggle.classList.add('ninjas-edit-btn');
-    head.appendChild(toggle);
+    actions.appendChild(toggle);
   }
   card.appendChild(head);
   if (ninjasPlanView === 'overblik') ninjasPlanBuildOverview(card);
-  else if (ninjasPlanView === 'person') ninjasPlanBuildPerson(card);
+  else if (ninjasPlanView === 'person') ninjasPlanBuildPerson(card, ninjasPlanPersonName());
   else ninjasPlanBuildPlan(card);
   return card;
+}
+
+// Downloads the view on screen.
+function ninjasPlanDownloadBtn() {
+  const btn = el('button', 'site-icon-btn');
+  btn.type = 'button';
+  btn.title = 'Download som PDF';
+  btn.setAttribute('aria-label', 'Download som PDF');
+  btn.appendChild(ninjasPlanDownloadIcon());
+  btn.addEventListener('click', () => {
+    if (ninjasPlanView !== 'person') { ninjasPdfDownload(btn, ninjasPlanView, [], ninjasPlanView === 'overblik' ? 'overblik' : ''); return; }
+    const name = ninjasPlanPersonName();
+    ninjasPdfDownload(btn, 'person', [name], name);
+  });
+  return btn;
+}
+
+// Arrow into a tray, like band.js's bandDownloadIcon but in siteIcon's 16 units.
+function ninjasPlanDownloadIcon() {
+  return siteIcon('16', '1.4', ['M8 2.7V10', 'M4.7 6.7L8 10l3.3-3.3', 'M3.3 13.3h9.4']);
 }
 
 function ninjasPlanShow(view) {
@@ -1127,12 +1147,17 @@ function ninjasPlanOpenVagtModal(group, vagt) {
 }
 
 // ── Overblik ─────────────────────────────────────────────────
+// The names of everyone with something to do in the show.
+function ninjasPlanBusyNames() {
+  return [...ninjasPlanModel.people.values()]
+    .filter((p) => p.kind === 'cast' || ninjasPlanHasJob(p.name))
+    .map((p) => p.name).sort(ninjasPlanByName);
+}
+
 // People down, scenes across. I/U = carries in/out, T/B = on vagt.
 function ninjasPlanBuildOverview(card) {
   const model = ninjasPlanModel;
-  const people = [...model.people.values()]
-    .filter((p) => p.kind === 'cast' || ninjasPlanHasJob(p.name))
-    .sort((a, b) => ninjasPlanByName(a.name, b.name));
+  const people = ninjasPlanBusyNames();
   if (!people.length) {
     card.appendChild(el('p', 'site-empty', 'Der er ingen navne i Manus endnu.'));
     return;
@@ -1175,23 +1200,23 @@ function ninjasPlanBuildOverview(card) {
   thead.append(actRow, sceneRow);
 
   const tbody = el('tbody');
-  for (const person of people) {
+  for (const name of people) {
     const tr = el('tr', 'ninjas-row');
     const nameCell = el('td', 'ninjas-col-title');
-    const btn = el('button', 'ninjaplan-ov-name', person.name);
+    const btn = el('button', 'ninjaplan-ov-name', name);
     btn.type = 'button';
-    btn.title = `Vis ${person.name}s vej gennem revyen`;
-    btn.addEventListener('click', () => ninjasPlanShowPerson(person.name));
+    btn.title = `Vis ${name}s vej gennem revyen`;
+    btn.addEventListener('click', () => ninjasPlanShowPerson(name));
     nameCell.appendChild(btn);
     tr.appendChild(nameCell);
-    for (const { row, line } of columns) tr.appendChild(ninjasPlanOverviewCell(person.name, row, line));
+    for (const { row, line } of columns) tr.appendChild(ninjasPlanOverviewCell(name, row, line));
     tbody.appendChild(tr);
   }
   table.style.setProperty('--ov-cols', columns.length); // centres the scenes, see the CSS
   table.append(thead, tbody);
   wrap.appendChild(table);
   card.append(legend, wrap);
-  siteStickyHead(thead);
+  if (!ninjasPrinting) siteStickyHead(thead);
 }
 
 function ninjasPlanOverviewCell(name, row, line) {
@@ -1223,13 +1248,30 @@ function ninjasPlanPersonName() {
 }
 
 // The "Person" button is a menu of names, like "Manus" on the Manus page:
-// the view only opens once a name is clicked.
+// the view only opens once a name is clicked. First in it is the PDF with
+// everybody's sheet, except those who have nothing to do.
 function ninjasPlanOpenPersonMenu(btn) {
   if (!ninjasPlanModel.people.size) { siteShowToast('Der er ingen navne i Manus endnu.'); return; }
   siteToggleFieldPopup(btn, () => {
     const names = [...ninjasPlanModel.people.values()].map((p) => p.name).sort(ninjasPlanByName);
     const current = ninjasPlanView === 'person' ? ninjasPlanPersonName() : null;
-    siteOpenDropdownPicker(btn, names.map((n) => ({ value: n, label: n })), current, ninjasPlanShowPerson);
+    const pop = el('div', 'site-field-pop site-dd-pop');
+    const addRow = (label, onClick) => {
+      const row = el('button', 'site-list-row' + (label === current ? ' site-list-selected' : ''), label);
+      row.type = 'button';
+      row.addEventListener('click', () => { siteCloseFieldPopup(); onClick(); });
+      pop.appendChild(row);
+      return row;
+    };
+    const busy = ninjasPlanBusyNames();
+    if (busy.length) {
+      const all = addRow('Download alle', () => ninjasPdfDownload(btn, 'person', busy, 'alle'));
+      all.classList.add('ninjaplan-download-all');
+      all.title = 'Én PDF med alles ark';
+      all.prepend(ninjasPlanDownloadIcon());
+    }
+    for (const name of names) addRow(name, () => ninjasPlanShowPerson(name));
+    siteOpenFieldPopup(btn, pop);
   });
 }
 
@@ -1240,8 +1282,7 @@ function ninjasPlanShowPerson(name) {
   window.scrollTo(0, 0);
 }
 
-function ninjasPlanBuildPerson(card) {
-  const name = ninjasPlanPersonName();
+function ninjasPlanBuildPerson(card, name) {
   card.appendChild(el('p', 'ninjaplan-person-name', name));
   const onStage = [...ninjasPlanModel.scenes.values()].some(({ row }) => row.onStage.has(ninjasNorm(name)));
   if (!onStage && !ninjasPlanHasJob(name)) {
