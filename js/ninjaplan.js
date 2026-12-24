@@ -396,7 +396,6 @@ function ninjasBuildPlanCard(groups) {
     }
     views.appendChild(btn);
   }
-  head.appendChild(views);
   const actions = el('div', 'ninjaplan-actions');
   actions.appendChild(ninjasPlanDownloadBtn());
   head.appendChild(actions);
@@ -405,7 +404,7 @@ function ninjasBuildPlanCard(groups) {
       { editLabel: 'Rediger Ninjaplan', doneLabel: 'Færdig' });
     actions.appendChild(toggle);
   }
-  card.appendChild(head);
+  card.append(head, views); // on one line when there is room, see the CSS
   if (ninjasPlanView === 'overblik') ninjasPlanBuildOverview(card);
   else if (ninjasPlanView === 'person') ninjasPlanBuildPerson(card, ninjasPlanPersonName());
   else ninjasPlanBuildPlan(card);
@@ -420,9 +419,12 @@ function ninjasPlanDownloadBtn() {
   btn.setAttribute('aria-label', 'Download som PDF');
   btn.appendChild(ninjasPlanDownloadIcon());
   btn.addEventListener('click', () => {
-    if (ninjasPlanView !== 'person') { ninjasPdfDownload(btn, ninjasPlanView, [], ninjasPlanView === 'overblik' ? 'overblik' : ''); return; }
-    const name = ninjasPlanPersonName();
-    ninjasPdfDownload(btn, 'person', [name], name);
+    if (ninjasPlanView === 'plan') ninjasPdfDownload(btn, 'plan', 'Ninjaplan');
+    else if (ninjasPlanView === 'overblik') ninjasPdfDownload(btn, 'overblik', 'Ninja_overblik');
+    else {
+      const name = ninjasPlanPersonName();
+      ninjasPdfDownload(btn, 'person', `Ninja_${name.replace(/\s+/g, '_').replace(/\.$/, '')}`, [name]); // "Louise C." → Ninja_Louise_C
+    }
   });
   return btn;
 }
@@ -503,7 +505,7 @@ function ninjasPlanBuildVagt(group, vagt, more) {
   if (!ninjasPlanIsEditing()) {
     const span = el('span', 'ninjaplan-vagt');
     span.appendChild(el('strong', null, vagt.name));
-    span.append((range ? ` (${range})` : '') + (more ? ',' : ''));
+    span.append((range ? ` (${range})` : '') + (more && !ninjasPrinting ? ',' : '')); // in the PDF each has a line
     return span;
   }
   const clash = ninjasPlanVagtClash(vagt);
@@ -1265,7 +1267,7 @@ function ninjasPlanOpenPersonMenu(btn) {
     };
     const busy = ninjasPlanBusyNames();
     if (busy.length) {
-      const all = addRow('Download alle', () => ninjasPdfDownload(btn, 'person', busy, 'alle'));
+      const all = addRow('Download alle', () => ninjasPdfDownload(btn, 'person', 'Ninja_individual', busy));
       all.classList.add('ninjaplan-download-all');
       all.title = 'Én PDF med alles ark';
       all.prepend(ninjasPlanDownloadIcon());

@@ -4,19 +4,32 @@
    719px is the site-wide mobile breakpoint.
    ========================================================= */
 
-/* --- Card head: title left, views centred, download + pencil right -- */
+/* --- Card head: title left, views centred, download + pencil right --
+   The views are an element of their own after the head, pulled up onto its
+   line. When the card is too narrow for all of it on one line they are left
+   below, centred: then only the title and the icons have to stay in view. */
+.ninjaplan-card { container-type: inline-size; }
+
+.ninjaplan-head.ninjas-card-head {
+  grid-template-columns: 1fr auto;
+  height: 3rem;
+  margin: -0.5rem 0 0.75rem;
+}
+
 .ninjaplan-actions {
-  grid-column: 3;
-  justify-self: end;
   display: flex;
   gap: 0.25rem;
 }
 
 /* Equally wide buttons, whatever their text. */
 .ninjaplan-views.site-segmented {
-  display: inline-grid;
+  display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
+  position: relative;
+  z-index: 6; /* over the head */
+  width: fit-content;
+  margin: -3.25rem auto 1.25rem;
 }
 
 .ninjaplan-views.site-segmented > button {
@@ -29,21 +42,21 @@
   position: sticky;
   top: 56px;
   z-index: 5;
-  padding: 0.5rem 0;
-  margin: -0.5rem 0 0.75rem;
   background: var(--surface);
   box-shadow: 0 1px 0 0 var(--border);
 }
 
-/* Two rows on a phone, the title over the rest. Only the second stays: the
-   first slides in behind the site's header. */
-@media (max-width: 719px) {
-  .ninjaplan-head { grid-template-columns: 1fr auto; }
-  .ninjaplan-head h2 { grid-column: 1 / -1; }
-  .ninjaplan-views.site-segmented { justify-self: start; }
-  .ninjaplan-views.site-segmented > button { padding: 0 0.5rem; }
-  .ninjaplan-actions { grid-column: 2; }
-  .ninjaplan-view-plan .ninjaplan-head { top: calc(56px - 2.75rem); }
+.ninjaplan-view-plan .ninjaplan-views {
+  position: sticky;
+  top: calc(56px + 0.5rem);
+}
+
+/* 26rem is the views with room for the title, or as much air, on both sides. */
+@container (max-width: 26rem) {
+  .ninjaplan-views.site-segmented {
+    position: static;
+    margin: 0 auto 1rem;
+  }
 }
 
 /* --- An act: its heading with the shifts, then a box per scene ------ */
@@ -604,18 +617,22 @@
   text-align: center;
 }
 
-.ninjaplan-person-act { margin-bottom: 1.25rem; }
+.ninjaplan-person-act { margin-bottom: 1.5rem; }
 
+/* The act looks like a section row in the sheets (.site-sheet-section), so
+   it isn't taken for a scene. */
 .ninjaplan-person-act h3 {
+  margin: 0;
+  padding: 0.45rem 0.5rem;
   font-size: 1.15rem;
-  margin: 0 0 0.35rem;
+  background: var(--surface-2);
 }
 
 .ninjaplan-person-scene {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
   gap: 0.15rem 1rem;
-  padding: 0.4rem 0;
+  padding: 0.4rem 0.5rem;
   border-top: 1px solid var(--border);
 }
 
@@ -634,7 +651,7 @@
 .ninjaplan-person-stage { color: var(--text-muted); }
 
 /* Nothing to do here: only there for context. */
-.ninjaplan-person-idle { padding: 0.2rem 0; }
+.ninjaplan-person-idle { padding: 0.2rem 0.5rem; }
 
 .ninjaplan-person-idle h4 {
   grid-column: 1 / -1;
@@ -796,8 +813,18 @@
 .ninjaplan-pdf .ninjaplan-act + .ninjaplan-act { margin-top: 6mm; }
 .ninjaplan-pdf .ninjaplan-act-head { display: block; margin-bottom: 3mm; }
 .ninjaplan-pdf .ninjaplan-act-head h3 { font-size: 18pt; margin-bottom: 1mm; }
-.ninjaplan-pdf .ninjaplan-vagt-line { display: block; font-size: 10pt; }
-.ninjaplan-pdf .ninjaplan-vagt-line > * + * { margin-left: 0.25em; }
+
+/* Everyone on a shift on their own line, below each other. */
+.ninjaplan-pdf .ninjaplan-vagt-line {
+  display: grid;
+  grid-template-columns: 5.3rem 1fr;
+  gap: 0;
+  align-items: baseline;
+  font-size: 10pt;
+}
+
+.ninjaplan-pdf .ninjaplan-vagt { grid-column: 2; }
+.ninjaplan-pdf .ninjaplan-vagt-label + .ninjaplan-vagt { grid-row: 1; }
 
 .ninjaplan-pdf .ninjaplan-box {
   grid-template-columns: 2fr 3fr;
@@ -934,9 +961,9 @@
   text-align: center;
 }
 
-.ninjaplan-pdf .ninjaplan-person-act { margin-bottom: 1.5mm; }
+.ninjaplan-pdf .ninjaplan-person-act { margin-bottom: 5mm; }
 .ninjaplan-pdf .ninjaplan-person-act:last-child { margin-bottom: 0; }
-.ninjaplan-pdf .ninjaplan-person-act h3 { font-size: 11pt; margin-bottom: 0.5mm; }
+.ninjaplan-pdf .ninjaplan-person-act h3 { font-size: 11pt; margin-bottom: 0.5mm; padding: 0; background: none; }
 .ninjaplan-pdf .ninjaplan-person-scene { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); border-color: #000; padding: 0.3mm 0; }
 .ninjaplan-pdf .ninjaplan-person-scene h4 { font-size: 8.5pt; }
 .ninjaplan-pdf .ninjaplan-person-idle { padding: 0.2mm 0; }

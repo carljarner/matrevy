@@ -38,12 +38,10 @@ const NINJAS_PDF_FONTS = {
 
 // ── The download ─────────────────────────────────────────────
 // view: 'plan', 'overblik' or 'person', which takes the names to make a page
-// for. `suffix` ends the file's name. `btn` can't be clicked meanwhile.
-async function ninjasPdfDownload(btn, view, names, suffix) {
+// for. `title` is the file's name. `btn` can't be clicked meanwhile.
+async function ninjasPdfDownload(btn, view, title, names) {
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); // commits what is being typed
   siteCloseFieldPopup();
-  const revy = ninjasRevyOptions().find((o) => o.value === ninjasFolder);
-  const title = ['Ninjaplan', revy ? revy.label : '', suffix].filter(Boolean).join(' ');
   btn.disabled = true;
   try {
     const sheet = ninjasPdfBuildSheet(view, names); // before the wait, so it is what was on screen at the click
@@ -167,19 +165,18 @@ async function ninjasPdfMake({ PDFLib, fontkit, files }, view, sheet, title) {
 const ninjasPdfTop = (nodes) => nodes[0].getBoundingClientRect().top;
 const ninjasPdfBottom = (nodes) => nodes[nodes.length - 1].getBoundingClientRect().bottom;
 
-// Which elements go on which page. A scene is never split, and stays with
-// the act's heading or the video just before it.
+// Which elements go on which page. A scene is never split, and the videos and
+// band songs after it stay with it, so a page never starts with one.
 function ninjasPdfSplitPlan(sheet, height) {
   const pages = [];
   for (const act of sheet.querySelectorAll('.ninjaplan-act')) {
-    const blocks = [];
-    let block = [];
+    const blocks = [[]];
+    let scenes = 0;
     for (const node of act.children) {
-      block.push(node);
-      if (node.classList.contains('ninjaplan-box')) { blocks.push(block); block = []; }
+      // The act's first scene stays with its heading.
+      if (node.classList.contains('ninjaplan-box') && scenes++) blocks.push([]);
+      blocks[blocks.length - 1].push(node);
     }
-    if (blocks.length) blocks[blocks.length - 1].push(...block); // videos after the last scene
-    else blocks.push(block);
 
     let page = act.classList.contains('ninjaplan-act-break') ? null : pages[pages.length - 1];
     for (const nodes of blocks) {
