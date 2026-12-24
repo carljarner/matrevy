@@ -11,6 +11,8 @@
 // scene). Manus's Gem never changes these fields itself, so its three-way
 // merge keeps what was saved here. Revyster see the table read-only, once
 // Manus's "Revyster kan se manus" and "Revyster kan se roller" are on.
+// On a phone held upright only the scene titles are listed, and tapping one
+// opens a modal with its fields (stjerneOpenScene).
 //
 // The field helpers below are copied from manus.js (manusStarFieldsFromScene
 // & co.), which still needs them to write a scene's save shape on Gem.
@@ -268,14 +270,21 @@ async function stjerneSave() {
   return { ok: true };
 }
 
+// The status line on the page and, on a phone, the open scene's own.
 let stjerneStatusEl = null;
+let stjerneSceneStatusEl = null;
+// The latest one, for a line that's (re)built meanwhile.
+let stjerneStatus = { state: 'saved', message: '' };
 
 function stjernePaintStatus(state, message) {
-  if (!stjerneStatusEl) return;
-  stjerneStatusEl.textContent = state === 'saving' ? 'Gemmer…'
-    : state === 'error' ? (message || 'Ikke gemt')
-      : 'Gemmes automatisk · Gemt';
-  stjerneStatusEl.classList.toggle('error', state === 'error');
+  stjerneStatus = { state, message };
+  for (const el of [stjerneStatusEl, stjerneSceneStatusEl]) {
+    if (!el) continue;
+    el.textContent = state === 'saving' ? 'Gemmer…'
+      : state === 'error' ? (message || 'Ikke gemt')
+        : 'Gemmes automatisk · Gemt';
+    el.classList.toggle('error', state === 'error');
+  }
 }
 
 const stjerneAutosave = siteCreateAutosave({
@@ -290,9 +299,10 @@ const stjerneAutosave = siteCreateAutosave({
 // on an added picker offers to remove it again; the defaults can't be
 // removed. stjerne-prio-N is a permanent per-value class (so :hover can
 // preview that value's colour via CSS alone); stjerne-prio-active marks
-// the selected one.
-function stjernePrioCell(row, field, label, editable) {
-  const td = document.createElement('td');
+// the selected one. In a scene's modal (inModal, a <div>) the added pickers
+// have a ✕ instead, since a phone has no right-click.
+function stjernePrioCell(row, field, label, editable, inModal = false) {
+  const td = document.createElement(inModal ? 'div' : 'td');
   td.className = 'stjerne-prio-cell';
   const scene = row.scene;
   const values = row.values;
@@ -334,7 +344,7 @@ function stjernePrioCell(row, field, label, editable) {
         btn.disabled = true;
         btn.title = `${label}: ${v}`;
       } else {
-        btn.title = isDefault ? `${label}: ${v}` : `${label}: ${v} (højreklik for at fjerne)`;
+        btn.title = isDefault || inModal ? `${label}: ${v}` : `${label}: ${v} (højreklik for at fjerne)`;
         // Clicking the selected value unselects it. The hover colour stays
         // off until the pointer moves, so the circle visibly clears.
         btn.addEventListener('click', (e) => {
@@ -362,7 +372,22 @@ function stjernePrioCell(row, field, label, editable) {
       });
     }
     paint();
-    if (editable && !isDefault) {
+    const removePicker = () => {
+      values[field] = undefined;
+      values.stjerneExtra = values.stjerneExtra.filter(k => k !== field);
+      render();
+      save();
+    };
+    if (editable && !isDefault && inModal) {
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'site-icon-btn site-icon-btn-danger';
+      remove.textContent = '✕';
+      remove.title = `Fjern ${label}`;
+      remove.setAttribute('aria-label', `Fjern ${label}`);
+      remove.addEventListener('click', removePicker);
+      td.appendChild(remove);
+    } else if (editable && !isDefault) {
       group.addEventListener('contextmenu', (e) => {
         e.preventDefault();
         const pop = document.createElement('div');
@@ -373,10 +398,7 @@ function stjernePrioCell(row, field, label, editable) {
         remove.textContent = `Fjern ${label}`;
         remove.addEventListener('click', () => {
           siteCloseFieldPopup();
-          values[field] = undefined;
-          values.stjerneExtra = values.stjerneExtra.filter(k => k !== field);
-          render();
-          save();
+          removePicker();
         });
         pop.appendChild(remove);
         siteOpenFieldPopup(group, pop);
@@ -388,9 +410,7 @@ function stjernePrioCell(row, field, label, editable) {
   return td;
 }
 
-function stjerneCheckCell(row, field, label, editable) {
-  const td = document.createElement('td');
-  td.className = 'stjerne-check-cell';
+function stjerneCheckBox(row, field, label, editable) {
   const box = document.createElement('input');
   box.type = 'checkbox';
   box.className = 'stjerne-check';
@@ -401,7 +421,13 @@ function stjerneCheckCell(row, field, label, editable) {
     row.values[field] = box.checked;
     stjerneAutosave.schedule();
   });
-  td.appendChild(box);
+  return box;
+}
+
+function stjerneCheckCell(row, field, label, editable) {
+  const td = document.createElement('td');
+  td.className = 'stjerne-check-cell';
+  td.appendChild(stjerneCheckBox(row, field, label, editable));
   return td;
 }
 
@@ -586,6 +612,97 @@ function stjerneNoteCell(row, editable) {
   return td;
 }
 
+// ── Small phone screen: a list of scenes ─────────────────────
+// The sheet's columns don't fit a phone held upright, so only the titles are
+// shown there (siteSmallScreen, site-utils.js), and tapping one opens the
+// scene's fields in a modal. Turned on its side, the phone gets the sheet.
+function stjerneSceneName(scene) {
+  return scene.name || scene.title || 'Unavngivet scene';
+}
+
+function stjerneBuildList(editable) {
+  const list = document.createElement('div');
+  list.className = 'stjerne-list';
+  for (const g of stjerneGroups) {
+    const act = document.createElement('h2');
+    act.className = 'stjerne-list-act';
+    act.textContent = g.label;
+    list.appendChild(act);
+    for (const row of g.rows) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'stjerne-list-row';
+      btn.textContent = stjerneSceneName(row.scene);
+      btn.addEventListener('click', () => stjerneOpenScene(row, editable));
+      list.appendChild(btn);
+    }
+  }
+  return list;
+}
+
+// One scene's fields. They write to the same row values as the sheet's cells
+// and save the same way (stjerneAutosave).
+function stjerneOpenScene(row, editable) {
+  const { modal, form, actions } = siteOpenModalWithClose(stjerneSceneName(row.scene), {
+    onClose() {
+      stjerneSceneStatusEl = null;
+      // The phone was turned while the modal was open: the sheet behind it
+      // was built before these changes.
+      if (!siteSmallScreen.matches) stjerneRender();
+    },
+  });
+  modal.classList.add('site-modal-sm', 'stjerne-scene-modal');
+
+  const addRow = (tag, label, control) => {
+    const line = document.createElement(tag);
+    line.className = 'stjerne-scene-row';
+    const text = document.createElement('span');
+    text.textContent = label;
+    line.append(text, control);
+    form.appendChild(line);
+  };
+  for (const f of STJERNE_PRIO_FIELDS) {
+    // Read-only: a priority the scene doesn't have isn't worth a line.
+    if (!editable && !stjernePickerShown(row.scene, row.values, f.key)) continue;
+    addRow('div', f.label, stjernePrioCell(row, f.key, f.label, editable, true));
+  }
+  for (const f of STJERNE_CHECK_FIELDS) addRow('label', f.label, stjerneCheckBox(row, f.key, f.label, editable));
+
+  if (!editable) {
+    const text = document.createElement('p');
+    text.className = 'stjerne-scene-note';
+    text.textContent = row.values.stjerneNote || '-';
+    form.appendChild(siteEditField('Kommentar', text));
+    actions.remove();
+    return;
+  }
+
+  // The whole comment in one field: its lines are the sheet's lines.
+  const note = document.createElement('textarea');
+  note.className = 'stjerne-scene-note-input';
+  note.rows = 3;
+  note.maxLength = STJERNE_NOTE_MAX;
+  note.value = row.values.stjerneNote;
+  note.setAttribute('aria-label', 'Kommentar');
+  // As tall as its text (scrollHeight leaves out the border).
+  const grow = () => {
+    note.style.height = 'auto';
+    note.style.height = `${note.scrollHeight + note.offsetHeight - note.clientHeight}px`;
+  };
+  note.addEventListener('input', () => {
+    row.values.stjerneNote = note.value.split('\n').filter(line => line.trim() !== '').join('\n');
+    grow();
+    stjerneAutosave.schedule();
+  });
+  form.appendChild(siteEditField('Kommentar', note));
+  grow();
+
+  stjerneSceneStatusEl = document.createElement('p');
+  stjerneSceneStatusEl.className = 'site-save-status';
+  actions.appendChild(stjerneSceneStatusEl);
+  stjernePaintStatus(stjerneStatus.state, stjerneStatus.message);
+}
+
 // ── Render ───────────────────────────────────────────────────
 function stjerneRender() {
   const root = document.getElementById('stjerne-root');
@@ -613,7 +730,12 @@ function stjerneRender() {
     stjerneStatusEl = document.createElement('p');
     stjerneStatusEl.className = 'site-save-status stjerne-status';
     card.appendChild(stjerneStatusEl);
-    stjernePaintStatus('saved');
+    stjernePaintStatus(stjerneStatus.state, stjerneStatus.message);
+  }
+
+  if (siteSmallScreen.matches) {
+    card.appendChild(stjerneBuildList(editable));
+    return;
   }
 
   const columnCount = 1 + STJERNE_PRIO_FIELDS.length + STJERNE_CHECK_FIELDS.length + 1;
@@ -656,7 +778,7 @@ function stjerneRender() {
       const title = document.createElement('th');
       title.scope = 'row';
       title.className = 'stjerne-col-title';
-      const name = row.scene.name || row.scene.title || 'Unavngivet scene';
+      const name = stjerneSceneName(row.scene);
       // One line, cut with "..." (CSS); the full title on hover when cut.
       const titleText = document.createElement('span');
       titleText.className = 'stjerne-title-text';
@@ -684,4 +806,6 @@ function stjerneRender() {
 document.addEventListener('DOMContentLoaded', () => {
   stjerneGroups = stjerneBuildGroups();
   stjerneRender();
+  // The phone is turned: sheet ↔ list.
+  siteSmallScreen.addEventListener('change', stjerneRender);
 });

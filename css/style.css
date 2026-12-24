@@ -884,6 +884,10 @@ body.site-menu-open {
   gap: 0.6rem;
 }
 
+.card .boss-list[hidden] {
+  display: none;
+}
+
 .boss-list li {
   display: flex;
   flex-direction: column;
@@ -2476,6 +2480,17 @@ body.site-menu-open {
   z-index: 3;
 }
 
+/* .site-sheet-unpin: no fixed column (or header row, siteStickyHead) on a
+   phone held upright, where it would cover most of the sheet. Relative, not
+   static, since the header cells anchor their resize grips; `left` is set
+   inline per cell. 540px is siteSmallScreen in site-utils.js. */
+@media (max-width: 540px) {
+  .site-sheet.site-sheet-unpin .site-sheet-sticky {
+    position: relative;
+    left: auto !important;
+  }
+}
+
 /* siteStickyHead(): header cells shifted down with a transform need a
    solid background and to sit above the body (incl. a sticky column). */
 :where(thead.site-sticky-head th) {
@@ -2655,6 +2670,11 @@ p:last-child {
 
   .dashboard-columns {
     grid-template-columns: 1fr;
+  }
+
+  /* Bosser above the posts, folded to its title (bosses.js). */
+  .dashboard-board-bosses {
+    order: -1;
   }
 
   /* iOS Safari zooms into focused inputs with font-size < 16px. */

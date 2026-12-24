@@ -226,10 +226,11 @@ function kostumeRenderPicker() {
   mount.replaceChildren(picker);
 }
 
-// "Tidligere år kan kun redigeres af bosser" — only on an older year.
+// "Tidligere år kan kun redigeres af bosser" — only on an older year, and
+// only to those it stops.
 function kostumeUpdateEditNote() {
   const note = document.getElementById('kostume-edit-note');
-  if (note) note.hidden = kostumeFolder === kostumeCurrentProductionFolder();
+  if (note) note.hidden = !kostumeFolder || kostumeCanEdit();
 }
 
 // ── Load + render ────────────────────────────────────────────

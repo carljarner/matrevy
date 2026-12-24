@@ -710,7 +710,8 @@ function bandBuildBossSettingsCard() {
 }
 
 // The drag handle and the first column stay put while the sheet scrolls
-// sideways (.site-sheet-sticky, style.css).
+// sideways (.site-sheet-sticky, style.css), except on a small phone screen
+// (.site-sheet-unpin on the table).
 function bandStickyCell(cell, left) {
   cell.classList.add('site-sheet-sticky');
   cell.style.left = `${left}px`;
@@ -720,7 +721,7 @@ function bandStickyCell(cell, left) {
 // Fixed table layout driven by a <colgroup>, so a dragged width is exact
 // and the other columns don't shift to absorb it.
 function bandBuildSheetTable(root) {
-  const table = el('table', 'band-table band-sheet-table site-sheet site-sheet-lines');
+  const table = el('table', 'band-table band-sheet-table site-sheet site-sheet-lines site-sheet-unpin');
   const colgroup = el('colgroup');
   const cols = {};
   const addCol = (key, width) => {
@@ -1340,7 +1341,8 @@ function bandBuildInstrumentsCard() {
   tbody.appendChild(tail);
 
   bandState.instruments.forEach(addRow);
-  // Three columns don't fit a small phone; the wrap scrolls, not the page.
+  // On a phone the three columns share the width and long text is cut
+  // (band.css), rather than scrolling a few pixels sideways.
   const wrap = el('div', 'band-table-wrap');
   wrap.appendChild(table);
   card.appendChild(wrap);

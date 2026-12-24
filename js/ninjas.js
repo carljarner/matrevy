@@ -247,10 +247,11 @@ function ninjasRenderPicker() {
   mount.replaceChildren(picker);
 }
 
-// "Tidligere år kan kun redigeres af bosser" — only on an older year.
+// "Tidligere år kan kun redigeres af bosser" — only on an older year, and
+// only to those it stops.
 function ninjasUpdateEditNote() {
   const note = document.getElementById('ninjas-edit-note');
-  if (note) note.hidden = ninjasIsCurrentFolder();
+  if (note) note.hidden = !ninjasFolder || ninjasCanEdit();
 }
 
 // An older year's scenes: the scenes.json snapshot Koordinator's "Afslut

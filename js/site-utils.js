@@ -38,6 +38,18 @@ function formatDaDateShort(iso) {
   return `${DA_WEEKDAYS_SHORT[(d.getDay() + 6) % 7]} ${d.getDate()}. ${DA_MONTHS[d.getMonth()]}`;
 }
 
+// The same two with a three-letter month ("1. okt 2026", "tor 1. okt"), for
+// a pair of date fields that has to stay on one line on a phone.
+function formatDaDateCompact(iso) {
+  const d = parseIsoDate(iso);
+  return `${d.getDate()}. ${DA_MONTHS[d.getMonth()].slice(0, 3)} ${d.getFullYear()}`;
+}
+
+function formatDaDateShortCompact(iso) {
+  const d = parseIsoDate(iso);
+  return `${DA_WEEKDAYS_SHORT[(d.getDay() + 6) % 7]} ${d.getDate()}. ${DA_MONTHS[d.getMonth()].slice(0, 3)}`;
+}
+
 function todayIso() {
   const d = new Date();
   const pad = n => String(n).padStart(2, '0');
@@ -746,7 +758,9 @@ function siteOpenDatePicker(anchor, currentIso, onSelect) {
   const close = siteOpenFieldPopup(anchor, pop);
 }
 
-function siteCreateDateField(initialIso) {
+// `format` writes the chosen date on the button (e.g.
+// formatDaDateShortCompact where two fields share a line).
+function siteCreateDateField(initialIso, format = formatDaDateShort) {
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'site-field-btn';
@@ -760,7 +774,7 @@ function siteCreateDateField(initialIso) {
 
   let _value = initialIso || '';
   function render() {
-    text.textContent = _value ? formatDaDateShort(_value) : 'Vælg dato';
+    text.textContent = _value ? format(_value) : 'Vælg dato';
     text.classList.toggle('site-field-placeholder', !_value);
   }
   Object.defineProperty(btn, 'value', {
@@ -1044,6 +1058,13 @@ function siteCreateDropdownField(options, initialValue, placeholder) {
   return btn;
 }
 
+// ── Small phone screens ──────────────────────────────────────
+// A phone held upright (at most ~440px wide), but not one turned on its
+// side (from 568px), which has room for a sheet's fixed columns. Used where
+// the site-wide 719px breakpoint would hit both; style.css and
+// stjerneark.css repeat the number.
+const siteSmallScreen = window.matchMedia('(max-width: 540px)');
+
 // ── Sticky sheet header ──────────────────────────────────────
 // A long sheet scrolls with the page, and its header row follows it down
 // so the column titles stay under the site header. The sheet's wrapper
@@ -1053,7 +1074,9 @@ function siteCreateDropdownField(options, initialValue, placeholder) {
 // `head` is a <thead> (its <th> cells move) or any other element, e.g. a
 // div grid's header row (moves as a whole); `container` is what it may not
 // leave (default: its table, else its parent). Call it after every render;
-// heads that left the page are dropped on the next sync.
+// heads that left the page are dropped on the next sync. A table with
+// .site-sheet-unpin (style.css) keeps its header in place on a small phone
+// screen, where fixed rows and columns leave too little room for the rest.
 const siteStickyHeads = new Map();
 let siteStickyFrame = 0;
 let siteStickyWired = false;
@@ -1086,7 +1109,8 @@ function siteSyncStickyHeads() {
     const headHeight = head.getBoundingClientRect().height;
     const foot = container.tFoot ? container.tFoot.getBoundingClientRect().height : 0;
     const max = Math.max(0, box.height - headHeight - foot);
-    const offset = Math.round(Math.min(max, Math.max(0, top - box.top)));
+    const unpinned = siteSmallScreen.matches && container.classList.contains('site-sheet-unpin');
+    const offset = unpinned ? 0 : Math.round(Math.min(max, Math.max(0, top - box.top)));
     const transform = offset ? `translateY(${offset}px)` : '';
     for (const cell of cells) cell.style.transform = transform;
     head.classList.toggle('site-sticky-floating', offset > 0);

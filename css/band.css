@@ -326,13 +326,40 @@
   flex: 0 0 auto;
 }
 
+.band-instruments-table .band-col-handle {
+  width: 1%;
+}
+
 @media (max-width: 719px) {
   .band-instruments-card,
   .band-boss-card { flex-basis: 100%; }
-}
 
-.band-instruments-table .band-col-handle {
-  width: 1%;
+  /* Always as wide as the card: the three columns share it, and a long
+     name or title is cut with "..." rather than making the table scroll. */
+  .band-instruments-table { table-layout: fixed; }
+  .band-instruments-table .band-col-mid { min-width: 0; }
+  .band-instruments-table .band-col-mid:nth-child(4) { width: 4.8rem; }
+  .band-instruments-table .band-col-handle {
+    width: 1.2rem;
+    padding-left: 0;
+    padding-right: 0;
+  }
+  .band-instruments-table .band-col-actions {
+    width: 1.9rem;
+    padding-left: 0;
+    padding-right: 0;
+  }
+  .band-instruments-table .band-field,
+  .band-instruments-table .band-head-input {
+    padding-left: 0.15rem;
+    padding-right: 0.15rem;
+  }
+  .band-instruments-table .band-field { text-overflow: ellipsis; }
+  .band-instruments-table .band-head-input:not(:focus) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 }
 
 .band-instruments-add {

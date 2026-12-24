@@ -662,6 +662,7 @@
 
 @media (max-width: 719px) {
   .ninjaplan-person-scene { grid-template-columns: 1fr; }
+  .ninjaplan-person-act h3 { text-align: center; }
 }
 
 /* --- The drawing's editor (ninja-stage.js) ------------------------------ */
@@ -963,7 +964,7 @@
 
 .ninjaplan-pdf .ninjaplan-person-act { margin-bottom: 5mm; }
 .ninjaplan-pdf .ninjaplan-person-act:last-child { margin-bottom: 0; }
-.ninjaplan-pdf .ninjaplan-person-act h3 { font-size: 11pt; margin-bottom: 0.5mm; padding: 0; background: none; }
+.ninjaplan-pdf .ninjaplan-person-act h3 { font-size: 11pt; margin-bottom: 0.5mm; padding: 0; background: none; text-align: left; }
 .ninjaplan-pdf .ninjaplan-person-scene { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); border-color: #000; padding: 0.3mm 0; }
 .ninjaplan-pdf .ninjaplan-person-scene h4 { font-size: 8.5pt; }
 .ninjaplan-pdf .ninjaplan-person-idle { padding: 0.2mm 0; }

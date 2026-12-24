@@ -816,13 +816,10 @@ tr.budget-row-filler td {
   transform: translateX(-50%);
 }
 
-/* The stregregnskab grid's save-bar right side: its auto-save status
-   ("Gemmer …" / "Gemmes automatisk" / the error), the 2nd of the bar's
-   two flow children (Udskriv is centered absolutely). */
-.streg-save-group {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
+/* The stregregnskab grid's auto-save status ("Gemmer …" / "Gemmes
+   automatisk" / the error), in the card's top right corner. */
+.streg-sheet-card .card-head .site-save-status {
+  text-align: right;
 }
 
 /* --- Category structure editing (buildCategoryEditSection, the sheet's

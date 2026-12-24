@@ -1635,7 +1635,7 @@ function renderMpGroupRow(row, rows) {
 
   const removeBtn = el('button', 'koord-mp-col-remove site-icon-btn site-icon-btn-danger', '✕');
   removeBtn.type = 'button';
-  removeBtn.title = 'Fjern gruppe';
+  removeBtn.title = 'Fjern sektion';
   removeBtn.addEventListener('click', () => {
     const remove = () => {
       const idx = rows.indexOf(row);
@@ -1684,7 +1684,7 @@ function renderMpTaskRow(row, rows) {
 
   const removeBtn = el('button', 'koord-mp-col-remove site-icon-btn site-icon-btn-danger', '✕');
   removeBtn.type = 'button';
-  removeBtn.title = 'Fjern opgave';
+  removeBtn.title = 'Fjern række';
   removeBtn.addEventListener('click', () => {
     const remove = () => {
       const idx = rows.indexOf(row);
@@ -1693,7 +1693,7 @@ function renderMpTaskRow(row, rows) {
       renderMpGrid();
     };
     if (koordMpRowIsEmpty(row)) { remove(); return; }
-    const title = (row.todo || row.emne) ? `Fjern "${row.todo || row.emne}"?` : 'Fjern denne opgave?';
+    const title = (row.todo || row.emne) ? `Fjern "${row.todo || row.emne}"?` : 'Fjern denne række?';
     koordMpDeleteConfirm(title, row.beskrivelse?.trim() || null, remove);
   });
   rowEl.appendChild(removeBtn);
@@ -1741,39 +1741,28 @@ function renderMpGrid() {
     }
   });
   mount.appendChild(tailRow);
+}
 
-  // Two plain icon "+" buttons (style.css's site-wide .site-icon-btn site-add-plus,
-  // same as Program's/Wiki's own add-row controls) instead of labelled
-  // pills — Tilføj gruppe sits under the Emne column (koord-mp-add-row's own
-  // padding-left matches the header row's post-handle offset), Tilføj
-  // opgave is centered on the row as a whole (position:absolute — see CSS)
-  // regardless of where the group button sits.
-  const addRow = el('div', 'koord-mp-add-row');
-  const addGroupBtn = document.createElement('button');
-  addGroupBtn.type = 'button';
-  addGroupBtn.className = 'site-icon-btn site-add-plus koord-mp-add-group-btn';
-  addGroupBtn.title = 'Tilføj gruppe';
-  addGroupBtn.setAttribute('aria-label', 'Tilføj gruppe');
-  addGroupBtn.textContent = '+';
-  addGroupBtn.addEventListener('click', () => {
-    rows.push({ id: koordMpNewId('g'), type: 'group', title: '' });
-    koordMpUpdateSaveStatus();
-    renderMpGrid();
-  });
-  const addTaskBtn = document.createElement('button');
-  addTaskBtn.type = 'button';
-  addTaskBtn.className = 'site-icon-btn site-add-plus koord-mp-add-task-btn';
-  addTaskBtn.title = 'Tilføj opgave';
-  addTaskBtn.setAttribute('aria-label', 'Tilføj opgave');
-  addTaskBtn.textContent = '+';
-  addTaskBtn.addEventListener('click', () => {
-    rows.push({ id: koordMpNewId('r'), type: 'task', emne: '', todo: '', beskrivelse: '', ansvarA: '', ansvarB: '', status: '' });
-    koordMpUpdateSaveStatus();
-    renderMpGrid();
-  });
-  addRow.appendChild(addGroupBtn);
-  addRow.appendChild(addTaskBtn);
-  mount.appendChild(addRow);
+// The "+" under the grid: one button for both kinds of row, asking which in
+// a small menu. The new row goes last, with the cursor in its first field.
+function koordMpOpenAddMenu(anchor) {
+  const pop = el('div', 'site-field-pop koord-mp-add-pop');
+  const addOption = (label, makeRow) => {
+    const btn = el('button', 'site-list-row', label);
+    btn.type = 'button';
+    btn.addEventListener('click', () => {
+      close();
+      masterplanDraft.tabs[koordMpActiveTab].push(makeRow());
+      koordMpUpdateSaveStatus();
+      renderMpGrid();
+      const added = document.querySelectorAll('#koord-mp-grid .koord-mp-row');
+      added[added.length - 1].querySelector('input').focus();
+    });
+    pop.appendChild(btn);
+  };
+  addOption('Række', () => ({ id: koordMpNewId('r'), type: 'task', emne: '', todo: '', beskrivelse: '', ansvarA: '', ansvarB: '', status: '' }));
+  addOption('Sektion', () => ({ id: koordMpNewId('g'), type: 'group', title: '' }));
+  const close = siteOpenFieldPopup(anchor, pop);
 }
 
 // Saves the whole plans array with the currently-viewed plan's entry
@@ -2064,6 +2053,14 @@ function renderMasterplanCard(container) {
   grid.id = 'koord-mp-grid';
   gridWrap.appendChild(grid);
   card.appendChild(gridWrap);
+
+  // Outside the grid, which is wider than a phone's screen: inside it, the
+  // middle would be out of view.
+  const addRow = el('div', 'koord-mp-add-row');
+  const addBtn = koordLokAddPlus('Tilføj', () => siteToggleFieldPopup(addBtn, () => koordMpOpenAddMenu(addBtn)));
+  addBtn.setAttribute('aria-haspopup', 'true');
+  addRow.appendChild(addBtn);
+  card.appendChild(addRow);
 
   const saveBar = el('div', 'koord-mp-save-bar');
   const deleteBtn = el('button', 'site-btn-danger', 'Slet');
@@ -3231,8 +3228,8 @@ function renderLokCard(card) {
   // until an admin picks one, the window is the current half-year.
   const rangeRow = el('div', 'koord-lok-range');
   const range = koordLokRange();
-  const fromField = siteCreateDateField(range.start);
-  const toField = siteCreateDateField(range.end);
+  const fromField = siteCreateDateField(range.start, formatDaDateShortCompact);
+  const toField = siteCreateDateField(range.end, formatDaDateShortCompact);
   function onRangeChange(changed) {
     let start = fromField.value;
     let end = toField.value;

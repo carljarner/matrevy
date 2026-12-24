@@ -760,21 +760,19 @@ function faellesBuildPeriodSection(root) {
   section.appendChild(el('p', 'faelles-boss-hint',
     'Øvedage og forestillinger i perioden hentes fra Kalenderen. Dage uden for perioden vises ikke og tæller ikke med i '
     + 'egenbetalingen. Dage, der er tilføjet direkte i madarket, vises altid.'));
-  const startField = siteCreateDateField(faellesState.startDate);
-  const endField = siteCreateDateField(faellesState.endDate);
+  // With the year, since a period can cross New Year.
+  const startField = siteCreateDateField(faellesState.startDate, formatDaDateCompact);
+  const endField = siteCreateDateField(faellesState.endDate, formatDaDateCompact);
   startField.setAttribute('aria-label', 'Startdato');
   endField.setAttribute('aria-label', 'Slutdato');
-  // The field's own text has no year, and a period can cross New Year.
-  const paint = () => {
-    for (const [field, empty] of [[startField, 'Vælg dato'], [endField, 'Ingen slutdato']]) {
-      field.querySelector('.site-field-text').textContent = field.value ? formatDaDate(field.value) : empty;
-    }
+  const paintNoEnd = () => {
+    if (!endField.value) endField.querySelector('.site-field-text').textContent = 'Ingen slutdato';
   };
   const save = async (startDate, endDate) => {
     const reset = () => {
       startField.value = faellesState.startDate;
       endField.value = faellesState.endDate;
-      paint();
+      paintNoEnd();
     };
     if (startDate === faellesState.startDate && endDate === faellesState.endDate) return;
     if (endDate && endDate < startDate) {
@@ -794,17 +792,12 @@ function faellesBuildPeriodSection(root) {
     faellesRender(root);
   };
   const row = el('div', 'faelles-boss-field');
-  // One group per date, so a phone stacks the two dates, not every part.
-  const from = el('div', 'faelles-period-date');
-  from.append(el('span', 'faelles-boss-label', 'Fra'), startField);
-  const to = el('div', 'faelles-period-date');
-  to.append(el('span', 'faelles-boss-label', 'til'), endField);
-  row.append(from, to);
+  row.append(el('span', 'faelles-boss-label', 'Fra'), startField, el('span', 'faelles-boss-label', 'til'), endField);
   for (const field of [startField, endField]) {
     field.classList.add('site-toolbar-control', 'faelles-boss-select');
     field.addEventListener('change', () => save(startField.value, endField.value));
   }
-  paint();
+  paintNoEnd();
   section.appendChild(row);
   return section;
 }

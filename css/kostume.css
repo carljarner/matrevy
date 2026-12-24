@@ -42,12 +42,20 @@
 }
 
 @media (max-width: 719px) {
+  /* Under the title and the picker, not above them. */
+  .kostume-title-row {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+
   .kostume-edit-note {
     position: static;
+    order: 1;
     transform: none;
     white-space: normal;
     text-align: center;
-    margin-bottom: 0.5rem;
+    margin-top: 0.5rem;
   }
 
   .kostume-revy-picker {

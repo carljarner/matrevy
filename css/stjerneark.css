@@ -262,9 +262,117 @@
   white-space: pre;
 }
 
-/* Phone width: a narrower title column, so more of the sheet fits
+/* A phone on its side: a narrower title column, so more of the sheet fits
    beside it. */
 @media (max-width: 719px) {
   .stjerne-table .stjerne-col-title { min-width: 8rem; }
   .stjerne-title-text { max-width: 10rem; }
+}
+
+/* --- Phone held upright: the scenes as a list ------------------
+   stjerneBuildList() draws it instead of the sheet (siteSmallScreen,
+   540px), each title opening the scene's fields in a modal
+   (stjerneOpenScene). */
+.page-content .stjerne-list-act {
+  margin: 0;
+  padding: 0.45rem 0.5rem;
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+
+.stjerne-list-row + .stjerne-list-act {
+  margin-top: 0.75rem;
+}
+
+.stjerne-list-row {
+  display: block;
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.5rem;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  background: none;
+  font: inherit;
+  font-size: 0.95rem;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.stjerne-list-row:last-child {
+  border-bottom: none;
+}
+
+@media (hover: hover) {
+  .stjerne-list-row:hover { background: var(--row-hover); }
+}
+
+.stjerne-list-row:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* One field per line: its name to the left, finger-sized controls right. */
+.stjerne-scene-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: 2.9rem;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.95rem;
+  color: var(--text);
+}
+
+.stjerne-scene-modal h2 {
+  padding-right: 1.5rem;
+}
+
+.stjerne-scene-modal .stjerne-prio-cell {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.4rem;
+}
+
+/* The ✕ goes before the circles, so these line up down the modal. */
+.stjerne-scene-modal .stjerne-prio-cell .site-icon-btn {
+  order: -1;
+}
+
+.stjerne-scene-modal .stjerne-prio {
+  gap: 0.4rem;
+}
+
+.stjerne-scene-modal .stjerne-prio-circle,
+.stjerne-scene-modal .stjerne-add {
+  width: 2.1rem;
+  height: 2.1rem;
+  font-size: 0.95rem;
+}
+
+.stjerne-scene-modal .stjerne-check {
+  width: 1.4rem;
+  height: 1.4rem;
+}
+
+.stjerne-scene-modal .edit-field {
+  margin-top: 0.9rem;
+}
+
+.edit-field .stjerne-scene-note-input {
+  resize: none;
+  overflow: hidden;
+}
+
+.login-modal .stjerne-scene-note {
+  font-size: 0.95rem;
+  color: var(--text);
+  white-space: pre-line;
+}
+
+.stjerne-scene-modal .login-actions {
+  margin-top: 1rem;
 }

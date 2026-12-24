@@ -93,9 +93,10 @@
 }
 
 .cal-day {
+  --cal-day-pad: 0.3rem;
   min-width: 0;
   min-height: 84px;
-  padding: 0.25rem 0.3rem;
+  padding: 0.25rem var(--cal-day-pad);
   border-right: 1px solid var(--border);
   border-bottom: 1px solid var(--border);
   font-size: 0.8rem;
@@ -153,6 +154,37 @@
 /* Hidden on mobile (below) so the title gets the full chip width instead. */
 .cal-chip-time {
   opacity: 0.8;
+}
+
+/* An event over several days: one bar from its first day, laid over the
+   next --cal-span - 1 cells (each a content box + padding + 1px border),
+   where .cal-chip-held keeps the line free. Where it carries on into
+   another week or month, the bar runs out to the cell's edge. */
+.cal-chip-multi {
+  --cal-run-left: 0rem;
+  --cal-run-right: 0rem;
+  position: relative;
+  z-index: 1;
+  margin-left: calc(-1 * var(--cal-run-left));
+  width: calc(var(--cal-span) * 100% + (var(--cal-span) - 1) * (2 * var(--cal-day-pad) + 1px)
+    + var(--cal-run-left) + var(--cal-run-right));
+}
+
+.cal-chip-before {
+  --cal-run-left: var(--cal-day-pad);
+  border-left-width: 0;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.cal-chip-after {
+  --cal-run-right: var(--cal-day-pad);
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.cal-chip-held {
+  visibility: hidden;
 }
 
 /* --- Category colors (chip border + list dot + pastel chip bg) */
@@ -938,8 +970,9 @@ button.revyugen-block:focus-visible {
   }
 
   .cal-day {
+    --cal-day-pad: 0.2rem;
     min-height: 54px;
-    padding: 0.15rem 0.2rem;
+    padding: 0.15rem var(--cal-day-pad);
     font-size: 0.65rem;
   }
 
@@ -977,6 +1010,11 @@ button.revyugen-block:focus-visible {
   .cal-list-date,
   .cal-list-time {
     min-width: 0;
+  }
+
+  /* Revyperiode and Revyugen are edited on a larger screen. */
+  .cal-edit-start {
+    display: none;
   }
 
   /* Gantt: narrower label column; the timeline keeps .gantt's own

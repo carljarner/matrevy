@@ -17,7 +17,7 @@ Internal website for Matematikrevyen (Danish student revue) at `matematikrevy.dk
 - **Never `innerHTML`**: build DOM with `createElement`/`textContent`. Exceptions: Wiki/Posts rich text (sanitized via a detached `DOMParser` doc, rebuilt from an allow-list) and Øveplan's templates (always through `escHtml()`).
 - **A write succeeded only if the body parses as JSON with `ok === true`** (a PHP fatal or proxy page can arrive as HTTP 200 + HTML). Every `*Api` helper follows this.
 - Every `:hover` rule lives inside `@media (hover: hover)`; split `:hover, :focus-visible` so focus stays ungated; hover-only reveals need a `@media (hover: none)` fallback.
-- **Breakpoints**: `@media (max-width: 719px)` site-wide; `420px` only for small narrow-phone tweaks.
+- **Breakpoints**: `@media (max-width: 719px)` site-wide; `420px` only for small narrow-phone tweaks; `540px` (`siteSmallScreen` in JS) where a phone held upright needs something else than one on its side. Cut text with "..." rather than let a table scroll a few pixels sideways.
 - **Drag to reorder**: every draggable row supplies its own drag image via a page-scoped `<prefix>GetDragImageEl()` (one lazily-created off-screen `<div>`, `position: fixed; top/left: -999px`, never `display:none`; `dragstart` sets its text and calls `setDragImage(ghost, 12, 16)`). A per-row drop target only inserts *before*, so add a trailing drop-tail element (`.<x>-drop-tail`) or make the whole list the drop zone. A `<table>` drop highlight uses an inset `box-shadow`, never `border-top/bottom` (collapsed borders eat the row lines).
 - **Duplication is deliberate**: pages load different script subsets, so shared logic not in `site.js`/`site-utils.js` is copied per page (role classification, dance split, drag helpers, tooltips, cast placeholder check). Keep copies in sync.
 - **Roles**: always call `classifyOrKeep`, never `classifyRoleCode` (a role may already be a category; `"Koreograf"` would re-classify as Kor). Lives in `schedule.js`, copied verbatim into `manus.js` and `scripts/generate-pdfs.js`.
@@ -101,7 +101,7 @@ One design system for every page **except Øveplan** (`schedule.css` keeps its o
   - `+ .site-field-labeled`: a field beside its own label; same, but cream while focused.
   - `.edit-field`: modals and forms. Boxed, cream, amber on hover/focus. Pickers (`.site-field-btn`) match.
 - **Toolbar controls**: `.site-toolbar-control` on a `.site-field-btn`/`.btn-small` in a title row (2rem, cream). **Segmented**: `.site-segmented > button(.active)`.
-- **Sheets**: `.site-sheet` (+ `.site-sheet-lines`, `.site-sheet-section`, `.site-sheet-noline`, `.site-sheet-sticky` with inline `left`). Long sheets scroll **with the page** (wrapper only scrolls sideways); `siteStickyHead(thead, container?)` keeps the header under the site header. List tables (Budget ledger, Formularer Oversigt) don't use it.
+- **Sheets**: `.site-sheet` (+ `.site-sheet-lines`, `.site-sheet-section`, `.site-sheet-noline`, `.site-sheet-sticky` with inline `left`). Long sheets scroll **with the page** (wrapper only scrolls sideways); `siteStickyHead(thead, container?)` keeps the header under the site header. `.site-sheet-unpin` on the table lets go of both the header and the fixed column at 540px (Bandet, Rekvisitten). List tables (Budget ledger, Formularer Oversigt) don't use it.
 - **Modals**: `.edit-modal` 480px; `.site-modal-sm/-md/-lg/-xl` 400/560/760/1040px. One-line confirms: `.site-confirm-modal` + `.site-confirm-text` / `.site-confirm-sub`. Never `confirm()`/`alert()`.
 - **Text**: `.site-muted`, `.site-hint`, `.site-empty`. Italic only for an in-tree placeholder ("Tom mappe").
 - **Save status**: `.site-save-status` (+ `.dirty`, `.error` red). Auto-save pages: "Gemmer…" / "Gemmes automatisk · Gemt" / "Ikke gemt: …"; Gem pages: "Ikke gemt" / "Gemt"; live-write pages show none.
@@ -116,7 +116,7 @@ One design system for every page **except Øveplan** (`schedule.css` keeps its o
 
 Native date/time/select UI is unstylable, so every page except Øveplan uses custom popups. Each factory returns an element with a `.value` getter/setter and a `change` event:
 
-- `siteCreateDateField(iso)`, `siteCreateTimeField(value)` (typeable; `siteParseTimeInput` accepts `14:30`/`14.30`/`1430`/`930`), `siteCreateDateTimeField` (date, then optional time; "Ingen tid", optional `endOfDayOption` 23:59), `siteCreateDropdownField(options, value, placeholder?)`.
+- `siteCreateDateField(iso, format?)` (`formatDaDateCompact`/`formatDaDateShortCompact` = three-letter months, for two dates on one line), `siteCreateTimeField(value)` (typeable; `siteParseTimeInput` accepts `14:30`/`14.30`/`1430`/`930`), `siteCreateDateTimeField` (date, then optional time; "Ingen tid", optional `endOfDayOption` 23:59), `siteCreateDropdownField(options, value, placeholder?)`.
 - Chrome: `siteOpenFieldPopup`/`sitePositionFieldPopup`/`siteCloseFieldPopup`/`siteToggleFieldPopup` (`.site-field-pop`, fixed, clamped, repositions on scroll, one open at a time, Escape closes only the popup).
 - `schedule.js` has `sched`-prefixed copies (its time field fires no `change`). Kalender's category field adds coloured dots on the same primitives.
 

@@ -31,6 +31,10 @@ let bossesSaving = false;
 // closure var) so the list's own fallback drop zone (wired once, see
 // renderBossesEdit) can still read it correctly across edit sessions.
 let bossesDragItem = null;
+// In the one-column layout (style.css) the card sits above the posts and is
+// folded to its title until opened, so the posts stay near the top.
+const bossesNarrow = window.matchMedia('(max-width: 719px)');
+let bossesOpen = false;
 
 function getEffectiveBosses() {
   return bossesOverride || BOSSES_DATA;
@@ -88,6 +92,7 @@ function renderBossesAdminSlot() {
   const btn = siteEditToggle(bossesEditMode, () => {
     if (bossesEditMode) { bossesSaveAndClose(); return; }
     bossesEditMode = true;
+    bossesOpen = true;
     renderBosses();
   }, { editLabel: 'Rediger', doneLabel: 'Gem og afslut redigering' });
   btn.disabled = bossesSaving;
@@ -121,9 +126,21 @@ function renderBosses() {
 
 function renderBossesView(data) {
   const titleEl = document.getElementById('bosses-title');
-  if (titleEl) titleEl.textContent = data.title;
-
   const list = document.getElementById('bosses-list');
+  if (titleEl) {
+    titleEl.textContent = '';
+    if (bossesNarrow.matches) {
+      titleEl.appendChild(siteCollapseHeading('span', data.title, {
+        open: bossesOpen,
+        body: list,
+        onToggle: (open) => { bossesOpen = open; },
+      }).button);
+    } else {
+      titleEl.textContent = data.title;
+      if (list) list.hidden = false;
+    }
+  }
+
   if (list) {
     list.textContent = '';
     list.classList.remove('boss-list-editing');
@@ -234,6 +251,7 @@ function renderBossesEdit(data) {
   }
 
   const list = document.getElementById('bosses-list');
+  if (list) list.hidden = false;
 
   // Fallback drop zone covering the whole list (mirrors manus.js's
   // wireLaneDropZone) — each row's own drop handler below stops
@@ -362,6 +380,9 @@ function renderBossesEdit(data) {
 // ── Init ───────────────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', () => {
   renderBosses();
+  // A turned phone can cross the one-column width. Edit mode looks the same
+  // in both, and re-rendering it would move the cursor.
+  bossesNarrow.addEventListener('change', () => { if (!bossesEditMode) renderBosses(); });
   window.addEventListener('beforeunload', (e) => {
     if (bossesHasUnsaved()) { e.preventDefault(); e.returnValue = ''; }
   });

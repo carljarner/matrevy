@@ -64,18 +64,39 @@ function calAddDaysIso(iso, days) {
   return `${shifted.getFullYear()}-${pad(shifted.getMonth() + 1)}-${pad(shifted.getDate())}`;
 }
 
-// Every ISO date an event spans (inclusive) — used to place a multi-day event
-// on each day it covers in the month grid.
-function calDateRangeIso(startIso, endIso) {
-  const pad = n => String(n).padStart(2, '0');
-  const dates = [];
-  let d = parseIsoDate(startIso);
-  const end = parseIsoDate(endIso);
-  while (d <= end) {
-    dates.push(`${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`);
-    d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1);
+// Places one week's events in the month grid. `dates` is its seven ISO dates
+// (null outside the month). A multi-day event is one bar across the days it
+// covers, so it needs the same line (lane) on all of them: the first one
+// that's free the whole way. Returns, per weekday, that day's lines from the
+// top: {ev, span, before, after} where something starts (before/after = the
+// event carries on outside this week or month), or null where a bar from an
+// earlier day passes. Single-day events fill the gaps, then go below.
+function calLayoutWeek(dates, events) {
+  const lines = dates.map(() => []);
+  const multi = events.filter(ev => calEventEndDate(ev) > ev.date);
+  for (const ev of multi) {
+    const end = calEventEndDate(ev);
+    const covered = dates.map((iso, i) => (iso && iso >= ev.date && iso <= end ? i : -1)).filter(i => i !== -1);
+    if (!covered.length) continue;
+    const first = covered[0];
+    const last = covered[covered.length - 1];
+    let lane = 0;
+    while (covered.some(i => lines[i][lane] !== undefined)) lane++;
+    for (const i of covered) lines[i][lane] = null;
+    lines[first][lane] = { ev, span: covered.length, before: dates[first] > ev.date, after: dates[last] < end };
   }
-  return dates;
+  dates.forEach((iso, i) => {
+    if (!iso) return;
+    let lane = 0;
+    for (const ev of events) {
+      if (ev.date !== iso || calEventEndDate(ev) !== iso) continue;
+      while (lines[i][lane] !== undefined) lane++;
+      lines[i][lane] = { ev, span: 1, before: false, after: false };
+    }
+    // A line that's still empty above a bar is held open like a passing one.
+    lines[i] = Array.from(lines[i], line => line || null);
+  });
+  return lines;
 }
 
 // ── View state ───────────────────────────────────────────────
@@ -148,16 +169,6 @@ function renderMonthView(container) {
   document.getElementById('cal-month-label').textContent =
     `${DA_MONTHS[calState.month]} ${calState.year}`;
 
-  // Index events by date for the visible month in one pass. Multi-day events
-  // are placed on every date they span, not just their start date.
-  const byDate = new Map();
-  for (const ev of getSortedEvents()) {
-    for (const iso of calDateRangeIso(ev.date, calEventEndDate(ev))) {
-      if (!byDate.has(iso)) byDate.set(iso, []);
-      byDate.get(iso).push(ev);
-    }
-  }
-
   const wrap = document.createElement('div');
   wrap.className = 'cal-grid-wrap';
   const grid = document.createElement('div');
@@ -186,16 +197,24 @@ function renderMonthView(container) {
   const totalCells = Math.ceil((firstOffset + daysInMonth) / 7) * 7;
   const today = todayIso();
   const pad = n => String(n).padStart(2, '0');
+  const events = getSortedEvents();
+  // The ISO date of each cell, null outside the month.
+  const cellDates = Array.from({ length: totalCells }, (_, i) => {
+    const dayNum = i - firstOffset + 1;
+    return dayNum < 1 || dayNum > daysInMonth ? null : `${calState.year}-${pad(calState.month + 1)}-${pad(dayNum)}`;
+  });
+  let weekLines = [];
 
   for (let i = 0; i < totalCells; i++) {
+    if (i % 7 === 0) weekLines = calLayoutWeek(cellDates.slice(i, i + 7), events);
     const dayNum = i - firstOffset + 1;
+    const iso = cellDates[i];
     const cell = document.createElement('div');
-    if (dayNum < 1 || dayNum > daysInMonth) {
+    if (!iso) {
       cell.className = 'cal-day cal-day-blank';
       grid.appendChild(cell);
       continue;
     }
-    const iso = `${calState.year}-${pad(calState.month + 1)}-${pad(dayNum)}`;
     cell.className = 'cal-day' + (iso === today ? ' cal-today' : '');
 
     const num = document.createElement('div');
@@ -203,30 +222,50 @@ function renderMonthView(container) {
     num.textContent = dayNum;
     cell.appendChild(num);
 
-    for (const ev of byDate.get(iso) || []) {
-      const chip = document.createElement('button');
-      chip.type = 'button';
-      chip.className = `cal-chip ${calCategoryClass(ev.category)}`;
-      chip.title = ev.title;
-      // Time and title are separate spans (not one textContent string) so
-      // calendar.css's mobile block can hide just the time and let the
-      // title use the full chip width.
-      if (ev.start) {
-        const timeSpan = document.createElement('span');
-        timeSpan.className = 'cal-chip-time';
-        timeSpan.textContent = ev.start + ' ';
-        chip.appendChild(timeSpan);
-      }
-      chip.appendChild(document.createTextNode(ev.title));
-      chip.addEventListener('click', () => openEventDetail(ev));
-      cell.appendChild(chip);
-    }
+    for (const line of weekLines[i % 7]) cell.appendChild(calBuildChip(line));
 
     grid.appendChild(cell);
   }
 
   wrap.appendChild(grid);
   container.appendChild(wrap);
+}
+
+// One line of a day in the month grid (see calLayoutWeek): an event's chip,
+// as wide as the days it covers this week, or (null) an invisible chip that
+// holds the line open under a bar from an earlier day.
+function calBuildChip(line) {
+  const chip = document.createElement('button');
+  chip.type = 'button';
+  if (!line) {
+    chip.className = 'cal-chip cal-chip-held';
+    chip.disabled = true;
+    chip.textContent = '\u00a0';
+    return chip;
+  }
+  const { ev, span, before, after } = line;
+  chip.className = `cal-chip ${calCategoryClass(ev.category)}`;
+  chip.title = ev.title;
+  if (span > 1 || before || after) {
+    chip.classList.add('cal-chip-multi');
+    chip.classList.toggle('cal-chip-before', before);
+    chip.classList.toggle('cal-chip-after', after);
+    chip.style.setProperty('--cal-span', String(span));
+    chip.title = `${ev.title}, ${calDateLabelShort(ev)}`;
+  }
+  // Time and title are separate spans (not one textContent string) so
+  // calendar.css's mobile block can hide just the time and let the
+  // title use the full chip width. The time is when the event starts, so
+  // not on the part of a bar that carries on from the week before.
+  if (ev.start && !before) {
+    const timeSpan = document.createElement('span');
+    timeSpan.className = 'cal-chip-time';
+    timeSpan.textContent = ev.start + ' ';
+    chip.appendChild(timeSpan);
+  }
+  chip.appendChild(document.createTextNode(ev.title));
+  chip.addEventListener('click', () => openEventDetail(ev));
+  return chip;
 }
 
 function renderListView(container) {
@@ -349,9 +388,13 @@ function calTimeRange(ev) {
   return ev.end ? `${ev.start}-${ev.end}` : ev.start;
 }
 
+// "fre 19. februar", "fre 19. til søn 21. februar", "fre 30. april til søn 2. maj".
 function calDateLabelShort(ev) {
   const end = calEventEndDate(ev);
-  return end === ev.date ? formatDaDateShort(ev.date) : `${formatDaDateShort(ev.date)}-${formatDaDateShort(end)}`;
+  if (end === ev.date) return formatDaDateShort(ev.date);
+  const start = formatDaDateShort(ev.date);
+  const sameMonth = end.slice(0, 7) === ev.date.slice(0, 7);
+  return `${sameMonth ? start.slice(0, start.lastIndexOf(' ')) : start} til ${formatDaDateShort(end)}`;
 }
 
 function calDateLabelLong(ev) {
@@ -880,6 +923,10 @@ function renderGantt() {
       }
     }, { editLabel: 'Rediger revyperioden' });
     editBtn.classList.add('gantt-edit-btn');
+    // No pencil on a phone (calendar.css), where the chart is too narrow to
+    // edit. The check mark always shows, so a window made narrower while
+    // editing can still be finished.
+    editBtn.classList.toggle('cal-edit-start', !editing);
     head.appendChild(editBtn);
   }
   card.appendChild(head);
@@ -1508,6 +1555,7 @@ function renderRevyugen() {
       }
     }, { editLabel: 'Rediger revyugen' });
     editBtn.classList.add('gantt-edit-btn');
+    editBtn.classList.toggle('cal-edit-start', !editing);
     head.appendChild(editBtn);
   }
   card.appendChild(head);

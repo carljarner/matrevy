@@ -351,8 +351,10 @@
     border-bottom: none;
     padding: 0.1rem 0;
   }
+  /* From 0, not from the title's own width, so a long title is cut with
+     "..." instead of pushing the status pill down a line. */
   .forms-dashboard-row td:nth-child(1) {
-    flex: 1 1 auto;
+    flex: 1 1 0;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;

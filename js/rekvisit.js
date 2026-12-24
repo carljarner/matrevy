@@ -344,10 +344,11 @@ function rekvisitRoot() {
   return document.getElementById('rekvisit-root');
 }
 
-// "Tidligere år kan kun redigeres af bosser" — only on an older year.
+// "Tidligere år kan kun redigeres af bosser" — only on an older year, and
+// only to those it stops.
 function rekvisitUpdateEditNote() {
   const note = document.getElementById('rekvisit-edit-note');
-  if (note) note.hidden = rekvisitFolder === rekvisitCurrentProductionFolder();
+  if (note) note.hidden = !rekvisitFolder || rekvisitCanEdit();
 }
 
 async function rekvisitLoad() {
@@ -403,7 +404,6 @@ function rekvisitRender() {
   const head = el('div', 'rekvisit-card-head');
   const note = rekvisitBuildNote();
   if (note) head.appendChild(note);
-  if (!canEdit) head.appendChild(el('p', 'site-muted rekvisit-note', 'Tidligere år kan kun redigeres af bosser.'));
   if (def.totalProgress) head.appendChild(rekvisitBuildTotalProgress());
   if (head.childNodes.length) card.appendChild(head);
 
@@ -742,7 +742,7 @@ function rekvisitBuildNote() {
 // and the other columns don't shift to absorb it.
 function rekvisitBuildSheetTable(canEdit) {
   const def = rekvisitDef();
-  const table = el('table', 'rekvisit-table site-sheet site-sheet-lines');
+  const table = el('table', 'rekvisit-table site-sheet site-sheet-lines site-sheet-unpin');
   const colgroup = el('colgroup');
   const cols = {};
   const addCol = (key, width) => {
@@ -833,7 +833,8 @@ function rekvisitBuildSheetTable(canEdit) {
 // ── Sticky cells ─────────────────────────────────────────────
 // The header rows follow the page (siteStickyHead() in site-utils.js);
 // the first column (and the drag handle before it) stays put while the
-// sheet scrolls sideways (.site-sheet-sticky).
+// sheet scrolls sideways (.site-sheet-sticky). Neither on a small phone
+// screen (.site-sheet-unpin on the table).
 function rekvisitStickyCell(cell, left) {
   cell.classList.add('site-sheet-sticky');
   cell.style.left = `${left}px`;

@@ -2299,7 +2299,7 @@ async function openRequestEditModal(root, req) {
   commentInput.value = req.comment || '';
   form.appendChild(siteEditField('Kommentar', commentInput));
 
-  const confirmBtn = budgetPillBtn('Gem', 'site-btn-warm');
+  const confirmBtn = budgetPillBtn('Gem', 'site-btn-success');
   confirmBtn.addEventListener('click', async () => {
     const amount = parseAmount(amountInput.value);
     if (!categorySelect.value) { error.textContent = 'Vælg en kategori.'; return; }
@@ -3089,7 +3089,7 @@ function openExpenseEditModal(root, exp) {
     };
   }
 
-  const confirmBtn = budgetPillBtn('Gem', 'site-btn-warm');
+  const confirmBtn = budgetPillBtn('Gem', 'site-btn-success');
   confirmBtn.addEventListener('click', async () => {
     const msg = validate();
     if (msg) { error.textContent = msg; return; }
@@ -3502,7 +3502,7 @@ function renderStregSheetCard(container) {
 
 // Always editable (mirrors Fællesspisning's own grid look — no separate
 // read-only view/Rediger toggle), auto-saved per row (see stregCommitRow)
-// with the save status in the bottom bar. Every derived Betaling
+// with the save status in the card's top right corner. Every derived Betaling
 // recomputes instantly (on every keystroke) against the working copy.
 // "Nulstil" is a separate, immediately-confirmed destructive action
 // (mirrors the main Budget sheet's own "Slet") that clears every row
@@ -3513,6 +3513,9 @@ function buildStregSheetCard() {
   const card = el('section', 'card budget-sheet-card streg-sheet-card');
   const head = el('div', 'card-head');
   head.appendChild(el('h2', null, 'Stregregnskab'));
+  stregSaveStatusEl = el('span', 'site-save-status');
+  if (!budgetReadOnly()) head.appendChild(stregSaveStatusEl);
+  stregPaintSaveStatus();
   card.appendChild(head);
 
   if (stregState.error) {
@@ -3545,12 +3548,6 @@ function buildStregSheetCard() {
   printBtn.type = 'button';
   printBtn.addEventListener('click', () => stregOpenPrintSheet(draft));
   actions.appendChild(printBtn);
-
-  const saveGroup = el('div', 'streg-save-group');
-  stregSaveStatusEl = el('span', 'site-save-status');
-  if (!budgetReadOnly()) saveGroup.appendChild(stregSaveStatusEl);
-  actions.appendChild(saveGroup);
-  stregPaintSaveStatus();
 
   card.appendChild(actions);
 
