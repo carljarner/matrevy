@@ -775,9 +775,11 @@ function koordRevSmallBtn(label, title, onClick) {
   return btn;
 }
 
-// On a list without having signed up, where that is worth marking.
+// On a list without having signed up, where that is worth marking. Writers
+// don't sign up, and neither do the people from outside who are often in the
+// areas typed in by hand (Kameracrew).
 function koordRevIsMissing(person, section) {
-  return Boolean(person.stray) && !koordRevIsText(section);
+  return Boolean(person.stray) && !koordRevIsText(section) && section.source !== 'manuel';
 }
 
 function koordRevNameBtn(person, model, section) {
