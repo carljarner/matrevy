@@ -1,0 +1,281 @@
+/* =========================================================
+   Matematikrevyen – Koordinator's "Revyster" tab (js/revyster.js)
+
+   Loaded on koordinator.html next to koordinator.css, whose .koord-lok-,
+   .koord-mp- and .koord-fra- classes it also uses. Everything of its own
+   starts with .koord-rev-.
+   ========================================================= */
+
+.koord-rev-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.6rem;
+}
+
+.koord-rev-head h2 { margin: 0; }
+
+.koord-rev-stray { color: var(--danger); }
+
+/* A long form title is cut instead of pushing its button to the next line. */
+.koord-rev-card .koord-fra-connection { flex-wrap: nowrap; }
+
+.koord-rev-card .koord-fra-connection-text { min-width: 0; }
+
+/* --- The areas ------------------------------------------------------------
+   Boxes of very different heights, so they run down the columns instead of
+   leaving holes in a grid. */
+.koord-rev-areas {
+  columns: 16rem;
+  column-gap: 0.9rem;
+}
+
+.koord-rev-areas.koord-rev-editing { columns: 21rem; }
+
+.koord-rev-area {
+  break-inside: avoid;
+  margin: 0 0 0.9rem;
+  padding: 0.6rem 0.75rem 0.65rem;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+}
+
+/* Drag to reorder in edit mode: the line sits above the box, or above the
+   "+" row for the end. */
+.koord-rev-area.koord-mp-drop-target,
+.koord-rev-add-area.koord-mp-drop-target {
+  box-shadow: inset 0 3px 0 0 var(--accent-warm);
+}
+
+.koord-rev-area-head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  margin-bottom: 0.3rem;
+}
+
+.koord-rev-editing .koord-rev-area-head { align-items: center; }
+
+.koord-rev-area-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--fs-md);
+  overflow-wrap: anywhere;
+}
+
+.koord-rev-count {
+  color: var(--text-muted);
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+/* Where the names are kept. */
+.koord-rev-place {
+  flex: none;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  text-decoration: none;
+}
+
+ul.koord-rev-people { /* stronger than .card ul */
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.koord-rev-row {
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+  min-height: 1.55rem;
+  font-size: 0.9rem;
+}
+
+.koord-rev-editing .koord-rev-row {
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.koord-rev-name {
+  min-width: 0;
+  padding: 0.1rem 0;
+  background: none;
+  border: none;
+  color: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  text-align: left;
+  overflow-wrap: break-word;
+  cursor: pointer;
+}
+
+.koord-rev-name.koord-rev-stray { color: var(--danger); }
+
+.koord-rev-boss {
+  flex: none;
+  padding: 0 0.35rem;
+  background: var(--accent-warm-fill);
+  border-radius: var(--radius);
+  color: var(--accent-warm-text);
+  font-size: var(--fs-xs);
+}
+
+.koord-rev-note {
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+/* Edit mode: name | note | ✕, with the ✕ in one line down the box. */
+.koord-rev-editing .koord-rev-name { flex: 1 1 55%; }
+
+.koord-rev-note-input {
+  flex: 1 1 45%;
+  padding: 0.1rem 0.35rem;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+.koord-rev-new-name {
+  flex: 1;
+  padding: 0.1rem 0.35rem;
+  font-size: inherit;
+}
+
+.koord-rev-hidden {
+  justify-content: space-between;
+  color: var(--text-muted);
+}
+
+.koord-rev-hidden-name {
+  min-width: 0;
+  text-decoration: line-through;
+  overflow-wrap: anywhere;
+}
+
+.koord-rev-none {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+/* Signed up for the area without being on its list. */
+.koord-rev-offers { margin-top: 0.35rem; }
+
+.koord-rev-offers:first-child { margin-top: 0; }
+
+.koord-rev-people + .koord-rev-offers {
+  padding-top: 0.35rem;
+  border-top: 1px solid var(--border);
+}
+
+.koord-rev-offers-title {
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+.koord-rev-offers .koord-rev-name { color: var(--text-muted); }
+
+.koord-rev-add-area { padding: 0.35rem 0 0.1rem; }
+
+@media (hover: hover) {
+  .koord-rev-place:hover { color: var(--accent-warm-text); }
+  .koord-rev-name:hover { text-decoration: underline; }
+}
+
+/* --- Everybody ------------------------------------------------------------ */
+.koord-rev-list-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-bottom: 0.75rem;
+}
+
+.koord-rev-search {
+  flex: 0 1 18rem;
+  min-width: 0;
+  padding: 0.35rem 0.6rem;
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text);
+  font-size: 0.9rem;
+}
+
+.koord-rev-search:focus {
+  outline: none;
+  border-color: var(--accent-warm);
+  box-shadow: var(--focus-ring);
+}
+
+.koord-rev-filter-count { margin-left: 0.3rem; }
+
+.koord-rev-table { width: 100%; }
+
+.koord-rev-table th,
+.koord-rev-table td {
+  padding: 0.3rem 0.55rem;
+  font-size: 0.85rem;
+  text-align: left;
+  vertical-align: top;
+}
+
+/* Level with the text beside it. */
+.koord-rev-table .koord-rev-name { padding: 0; }
+
+.koord-rev-offered { color: var(--text-muted); }
+
+/* --- Modals ---------------------------------------------------------------- */
+.koord-rev-person-modal .koord-rev-people { margin-bottom: 0.9rem; }
+
+.koord-rev-person-title {
+  margin: 0 0 0.4rem;
+  font-size: var(--fs-md);
+}
+
+/* Slet left, Gem right; Gem alone is centred. */
+.koord-rev-section-modal .login-actions { justify-content: space-between; }
+
+.koord-rev-section-modal .login-actions:has(> :only-child) { justify-content: center; }
+
+/* One width in the connect modal, so they line up. */
+.koord-rev-map-row .site-field-btn {
+  flex: 0 0 13rem;
+  width: 13rem;
+}
+
+@media (max-width: 719px) {
+  .koord-rev-head { flex-wrap: wrap; }
+
+  .koord-rev-table .koord-rev-col-name { width: 50%; }
+
+  .koord-rev-search { flex: 1 1 100%; }
+
+  .koord-rev-map-row .site-field-btn {
+    flex-basis: 9rem;
+    width: 9rem;
+  }
+}
+
+@media (max-width: 420px) {
+  .koord-rev-area { padding-inline: 0.6rem; }
+
+  .koord-rev-area-head { gap: 0.3rem; }
+
+  /* All three fit on one line without the numbers. */
+  .koord-rev-filter-count { display: none; }
+
+  .koord-rev-list-bar .site-segmented { width: 100%; }
+
+  .koord-rev-list-bar .site-segmented > button {
+    flex: 1 1 auto;
+    justify-content: center;
+    padding: 0 0.4rem;
+  }
+}

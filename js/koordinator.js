@@ -475,6 +475,15 @@ async function koordCloseYear({ closingFolder, closingName, closingYear }, onPro
   const castUpload = await siteUploadFile(`archive/${closingFolder}/snapshot/cast.json`, koordTextToBase64(castText));
   if (!castUpload.ok) throw new Error(castUpload.message || 'Kunne ikke gemme snapshot af cast.json.');
 
+  // Before Bosser is corrected for the next revy. The rest of what the
+  // Revyster tab shows (the form, Bandet, Rekvisitten and the snapshot above)
+  // stays with the revy by itself.
+  onProgress('Gemmer revyens bosser på fanen Revyster...');
+  await koordRevAutosave.flush();
+  if (koordRevAutosave.hasUnsaved()) throw new Error('Fanen Revyster har ændringer, der ikke kunne gemmes. Prøv igen.');
+  const revysterRes = await koordBudgetApi('koord_revyster_archive', { folder: closingFolder });
+  if (!revysterRes.ok) throw new Error(revysterRes.message || 'Kunne ikke gemme revyens bosser.');
+
   // First of the steps that delete anything, since it's the one that can
   // refuse (no active budget to save the amounts on).
   onProgress('Gemmer mad-beløbene i budgettet og nulstiller Fællesspisning...');
@@ -617,6 +626,9 @@ async function koordStartNewYear(newFolder, productionName, productionYear, onPr
   // Lokalebooking opens on the new revy's sheet in this browser.
   koordLokFolder = newFolder;
   try { localStorage.setItem(KOORD_LOK_REVY_KEY, newFolder); } catch (e) { /* ignore */ }
+  // And so does Revyster.
+  await koordRevAutosave.flush();
+  koordRevPickFolder(newFolder);
   onProgress('Færdig!');
 }
 
@@ -671,7 +683,7 @@ function renderKoordGuide() {
   container.appendChild(el('p', null,
     'Gemmer et snapshot af scener og rollebesætning i arkivet, nulstiller Manus (scener, rollebesætning og indsendte ' +
     'manuskripter), sletter alle filer i Teknikken og Lydfiler, samler årets fællesbeskeder og tjeklister i en sammenfoldet sektion ' +
-    'for revyen, gemmer årets lokalebooking under revyen (lokalerne følger med til næste år), sletter de underskrevne ' +
+    'for revyen, gemmer årets lokalebooking og oversigten over revyster under revyen (lokalerne følger med til næste år), sletter de underskrevne ' +
     'blanketter, nulstiller Fravær og dets formular, gemmer hver persons mad-beløb i det aktive budgets Stregregnskab, ' +
     'nulstiller Fællesspisning og dens formular og lukker den aktive produktionsmappe. Revyster kan derefter ikke ' +
     'længere indsende manus eller uploade til teknikken. Revyen kan først afsluttes, når Teknikken og Manus er markeret ' +
@@ -784,7 +796,7 @@ const KOORD_CHECKLIST_DEFAULT = {
     { id: 'masterplan', title: 'Masterplan', text: 'opret en plan for det nye år på fanen her på siden.' },
     { id: 'forside', title: 'Forside', text: 'ret bosserne, og slet gamle opslag.' },
     { id: 'kalender', title: 'Kalender', text: 'tilføj de nye datoer, og ret Revyperiode og Revyugen.' },
-    { id: 'formularer', title: 'Formularer', text: 'luk sidste års formularer, og lav de nye. Forbind derefter Fravær og Fællesspisning til dem.' },
+    { id: 'formularer', title: 'Formularer', text: 'luk sidste års formularer, og lav de nye. Forbind derefter Revyster, Fravær og Fællesspisning til dem.' },
     { id: 'manus', title: 'Manus', text: 'ret Medvirkende, Ordliste og QR-koder på fanen Program. QR-koden til sangene skal pege på den nye revys mappe.' },
     { id: 'ideer', title: 'Idéer', text: 'slet de idéer på Manus, der er blevet brugt. Vis siden som revyst for at se dem.' },
     { id: 'program', title: 'Program', text: 'slet sidste års tekst.' },
@@ -2356,9 +2368,9 @@ function koordLokRevyOptions() {
   return options.sort((a, b) => (b.year - a.year) || a.label.localeCompare(b.label, 'da'));
 }
 
-function koordLokInitialFolder(options) {
+function koordLokInitialFolder(options, storageKey = KOORD_LOK_REVY_KEY) {
   let stored = '';
-  try { stored = localStorage.getItem(KOORD_LOK_REVY_KEY) || ''; } catch (e) { /* ignore */ }
+  try { stored = localStorage.getItem(storageKey) || ''; } catch (e) { /* ignore */ }
   if (stored && options.some((o) => o.value === stored)) return stored;
   const current = koordConfig().currentProductionFolder || '';
   if (current) return current;
@@ -4217,14 +4229,16 @@ function renderFravaerCard(container) {
 }
 
 // ── Page render ──────────────────────────────────────────────
-// Four top-level page tabs — Masterplan / Tjeklister & Fællesbeskeder /
-// Lokaler & Fravær / Arkivering — each getting the full page width to work in, styled like
-// the shared tab bar (.site-tabs, style.css).
+// Five top-level page tabs — Masterplan / Tjeklister & Fællesbeskeder /
+// Revyster (js/revyster.js) / Lokaler & Fravær / Arkivering — each getting the
+// full page width to work in, styled like the shared tab bar (.site-tabs,
+// style.css).
 // Replaces the earlier 2fr/1fr side-by-side layout, which read as
 // cluttered with Masterplan's own grid squeezed into the wide column.
 const KOORD_TABS = [
   { key: 'masterplan', label: 'Masterplan' },
   { key: 'tjeklister', label: 'Tjeklister & Fællesbeskeder' },
+  { key: 'revyster', label: 'Revyster' },
   { key: 'lokaler', label: 'Lokaler & Fravær' },
   { key: 'arkivering', label: 'Arkivering' },
 ];
@@ -5623,6 +5637,7 @@ function renderKoordinator(root) {
 
   if (koordActiveTab === 'masterplan') renderMasterplanCard(root);
   else if (koordActiveTab === 'tjeklister') renderTjeklisterCard(root);
+  else if (koordActiveTab === 'revyster') renderRevysterTab(root);
   else if (koordActiveTab === 'lokaler') renderLokalerTab(root);
   else renderArkiveringCard(root);
 }

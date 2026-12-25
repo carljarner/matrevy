@@ -257,6 +257,24 @@ async function fillWithContent(dir, server) {
         items: [{ id: 'aaaaaaaaaaaa', text: 'Punkt', done: false }], color: '' } });
       const { rev } = await call('koord_checklist_read');
       await call('koord_checklist_save', { rev, intro: 'Test:', items: [{ id: 'a1', title: 'Budget', text: 'Test' }] });
+      // The Revyster tab, connected to a sign-up form.
+      const { id } = await call('forms_save', { title: 'Tilmelding', status: 'open', visibility: 'boss', sections: [
+        { id: 's1', title: 'Del', description: '', fields: [
+          { id: 'navn', type: 'text', label: 'Fulde navn', required: true },
+          { id: 'lave', type: 'checkboxes', label: 'Hvad vil du lave?', options: [{ value: 'Band', label: 'Band' }] },
+          { id: 'tlf', type: 'text', label: 'Telefon' }] }] }, 'boss');
+      await call('forms_submit', { formId: id, answers: { navn: 'Test Testesen', lave: ['Band'], tlf: '12345678' } }, 'revyst');
+      const revyster = await call('koord_revyster_read', { folder });
+      await call('koord_revyster_save', { folder, rev: revyster.rev,
+        sections: [{ id: 'band', title: 'Band', source: 'band', options: ['Band'], boss: 'Bandboss',
+          people: [{ id: 'a1', name: 'Anden Person', note: 'Note', manual: true }] }],
+        connection: { formId: id, formTitle: 'Tilmelding', nameField: 'navn', areaField: 'lave' } });
+      await call('koord_revyster_fields', { formId: id });
+      // Only names and areas belong on the tab, the rest stays in Formularer.
+      if (JSON.stringify(await call('koord_revyster_read', { folder })).includes('12345678')) {
+        report('koord_revyster_read: sends more than names and areas from the sign-up form', 'saving as admin');
+      }
+      await call('koord_revyster_archive', { folder });
     },
     async program() {
       const { sha } = await call('programkladde_read', {}, 'revyst');

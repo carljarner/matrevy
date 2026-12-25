@@ -725,6 +725,11 @@ $KOORD_ACTIONS = [
   // Arkivering's "Tjekliste efter Ny Revy".
   'koord_checklist_read' => 'admin', // {rev, intro, items: [{id, title, text}]}, items null = never saved
   'koord_checklist_save' => 'admin', // full replace, {rev, intro, items}; another rev → 409 stale
+  // Revyster: who does what, one document per revy ({folder} in every call).
+  'koord_revyster_read' => 'admin',    // the document + the names it's built from (sign-ups, Bandet, Rekvisitten, Bosser)
+  'koord_revyster_fields' => 'admin',  // {formId} → a form's questions, for connecting it; no answers
+  'koord_revyster_save' => 'admin',    // full replace, {rev, sections, connection|null}; another rev → 409 stale
+  'koord_revyster_archive' => 'admin', // Afslut revyen keeps the revy's own copy of Forside's Bosser
 ];
 if (isset($KOORD_ACTIONS[$action])) {
   if ($LEVEL_RANK[$level] < $LEVEL_RANK[$KOORD_ACTIONS[$action]]) {
@@ -740,6 +745,10 @@ if (isset($KOORD_ACTIONS[$action])) {
   if ($action === 'koord_passwords_save') koord_passwords_save($body);
   if ($action === 'koord_checklist_read') koord_checklist_read();
   if ($action === 'koord_checklist_save') koord_checklist_save($body);
+  if ($action === 'koord_revyster_read') koord_revyster_read($body);
+  if ($action === 'koord_revyster_fields') koord_revyster_fields($body);
+  if ($action === 'koord_revyster_save') koord_revyster_save($body);
+  if ($action === 'koord_revyster_archive') koord_revyster_archive($body);
   koord_notes_move($body);
 }
 
@@ -7669,6 +7678,268 @@ function koord_checklist_save($body) {
     return ['rev' => $live + 1, 'intro' => $intro, 'items' => $clean];
   }, 'koord_storage_unavailable', true, 0660);
   respond(200, koord_checklist_reply($doc));
+}
+
+// ── Koordinator's Revyster tab (KOORD_DATA_DIR/revyster/<folder>.json) ──
+// {rev, sections: [{id, title, source, options, boss, people}], connection,
+// bosser?, updatedAt}, one document per revy. A section is an area of the
+// revy (Bandet, Makeup, …). Its names mostly come from somewhere else on the
+// site and are never copied in here: `source` says where, `options` which
+// answers in the sign-up form belong to it, and `boss` which of Forside's
+// Bosser are its bosses. `people` only holds what is added on the tab: a name
+// typed in by hand (`manual`), or a note, a hidden mark or a hand-made link
+// to a sign-up on a name from the source. js/revyster.js puts it together.
+// `rev` counts the saves, like the checklist's.
+
+function koord_revyster_sources() {
+  return ['manuel', 'form', 'forside', 'cast', 'instruktoer', 'koreograf', 'sangboss', 'forfattere', 'band', 'rekvisit'];
+}
+
+function koord_revyster_folder($body) {
+  $folder = $body['folder'] ?? '';
+  if (!band_valid_folder($folder)) respond(400, ['error' => 'bad_folder']);
+  return $folder;
+}
+
+function koord_revyster_path($folder) {
+  return koord_dir() . '/revyster/' . $folder . '.json';
+}
+
+// Forside's Bosser as they are now ([{names, role}]).
+function koord_revyster_live_bosses() {
+  [$status, $current] = github_api('GET', 'contents/data/bosses.json');
+  $json = $status === 200 ? json_decode(base64_decode($current['content']), true) : null;
+  $roles = [];
+  foreach (is_array($json['roles'] ?? null) ? $json['roles'] : [] as $r) {
+    if (is_string($r['names'] ?? null) && is_string($r['role'] ?? null)) {
+      $roles[] = ['names' => $r['names'], 'role' => $r['role']];
+    }
+  }
+  return $roles;
+}
+
+// A revy without a document starts with the newest other one's areas, without
+// their people. null = there is none, and the page uses its own list
+// (KOORD_REV_DEFAULT_SECTIONS).
+function koord_revyster_inherited_sections($folder) {
+  $newest = null;
+  foreach (glob(koord_dir() . '/revyster/*.json') ?: [] as $path) {
+    if (basename($path, '.json') === $folder) continue;
+    $doc = json_store_load_lenient($path, null);
+    if (!is_array($doc) || !is_array($doc['sections'] ?? null)) continue;
+    if ($newest === null || strcmp($doc['updatedAt'] ?? '', $newest['updatedAt'] ?? '') > 0) $newest = $doc;
+  }
+  if ($newest === null) return null;
+  return array_map(function ($section) {
+    $section['people'] = [];
+    return $section;
+  }, $newest['sections']);
+}
+
+// A form's questions in one list, also from its sections.
+function koord_revyster_form_fields($def) {
+  $fields = is_array($def['fields'] ?? null) ? $def['fields'] : [];
+  foreach (is_array($def['sections'] ?? null) ? $def['sections'] : [] as $section) {
+    foreach (is_array($section['fields'] ?? null) ? $section['fields'] : [] as $field) $fields[] = $field;
+  }
+  return $fields;
+}
+
+// The options somebody picked in a question.
+function koord_revyster_picked($response, $fieldId) {
+  $answer = $response['answers'][$fieldId] ?? [];
+  return array_values(array_filter(is_array($answer) ? $answer : [$answer], function ($option) {
+    return is_string($option) && $option !== '';
+  }));
+}
+
+// Who has answered the connected form, and which areas they ticked. Only that:
+// phone numbers, food, KU-ID and the rest stay in Formularer. Read every time
+// and never stored here, so a new answer shows at once, and one deleted in
+// Formularer is gone from the tab too. null = no form is connected, or it was
+// deleted.
+function koord_revyster_form($connection) {
+  $id = is_array($connection) ? ($connection['formId'] ?? null) : null;
+  if (!forms_valid_id($id)) return null;
+  $def = forms_load(forms_form_dir($id) . '/definition.json', null);
+  if (!is_array($def)) return null;
+  $responses = forms_load(forms_form_dir($id) . '/responses.json', ['responses' => []])['responses'] ?? [];
+  return [
+    'title' => $def['title'] ?? '',
+    'responses' => array_map(function ($r) use ($connection) {
+      $name = $r['answers'][$connection['nameField']] ?? '';
+      return [
+        'id' => $r['id'] ?? '',
+        'name' => is_string($name) ? $name : '',
+        'areas' => koord_revyster_picked($r, $connection['areaField']),
+      ];
+    }, $responses),
+  ];
+}
+
+// For the window that connects a form: its questions, and for the ones with
+// fixed answers the options, including any that were picked before they were
+// taken off the form. Nothing about who answered what (forms_admin_read has it all).
+function koord_revyster_fields($body) {
+  $id = $body['formId'] ?? '';
+  if (!forms_valid_id($id)) respond(400, ['error' => 'invalid_shape']);
+  $def = forms_load(forms_form_dir($id) . '/definition.json', null);
+  if (!is_array($def)) respond(404, ['error' => 'not_found']);
+  $responses = forms_load(forms_form_dir($id) . '/responses.json', ['responses' => []])['responses'] ?? [];
+  $fields = [];
+  foreach (koord_revyster_form_fields($def) as $f) {
+    $field = ['id' => $f['id'] ?? '', 'type' => $f['type'] ?? '', 'label' => $f['label'] ?? '', 'options' => []];
+    if (in_array($field['type'], ['checkboxes', 'select'], true)) {
+      $options = array_column($f['options'] ?? [], 'value');
+      foreach ($responses as $r) $options = array_merge($options, koord_revyster_picked($r, $field['id']));
+      $field['options'] = array_values(array_unique($options));
+    }
+    $fields[] = $field;
+  }
+  respond(200, ['ok' => true, 'title' => $def['title'] ?? '', 'fields' => $fields]);
+}
+
+// Only what the band and the prop crew have saved for this revy. band_read
+// would answer with last year's members for a revy the band hasn't started on.
+function koord_revyster_band($folder) {
+  $out = [];
+  foreach (json_store_read(band_doc_path($folder))['instruments'] ?? [] as $row) {
+    if (trim($row['navn'] ?? '') !== '') $out[] = ['name' => $row['navn'], 'note' => $row['name'] ?? ''];
+  }
+  return $out;
+}
+
+function koord_revyster_rekvisit($folder) {
+  $out = [];
+  foreach (rekvisit_load($folder)['sheets']['hvem']['rows'] ?? [] as $row) {
+    if (trim($row['navn'] ?? '') !== '') $out[] = ['name' => $row['navn']];
+  }
+  return $out;
+}
+
+function koord_revyster_read($body) {
+  $folder = koord_revyster_folder($body);
+  $doc = json_store_load(koord_revyster_path($folder), []);
+  $connection = is_array($doc['connection'] ?? null) ? $doc['connection'] : null;
+  respond(200, [
+    'ok' => true,
+    'folder' => $folder,
+    'rev' => (int) ($doc['rev'] ?? 0),
+    'sections' => $doc['sections'] ?? koord_revyster_inherited_sections($folder),
+    'connection' => $connection,
+    'form' => koord_revyster_form($connection),
+    // Bosser only ever holds the running revy's; a closed one has its own
+    // copy (null for a revy closed before this tab existed).
+    'bosser' => $folder === manus_current_production_folder()
+      ? koord_revyster_live_bosses() : ($doc['bosser'] ?? null),
+    'band' => koord_revyster_band($folder),
+    'rekvisit' => koord_revyster_rekvisit($folder),
+  ]);
+}
+
+// One of a section's `people`, or null when it's malformed. Marks that are
+// off are left out.
+function koord_revyster_clean_person($p) {
+  if (!is_array($p) || !is_string($p['id'] ?? null) || !preg_match('/^[a-z0-9]{1,40}$/', $p['id'])
+      || !koord_note_line($p['name'] ?? null, 200) || trim($p['name']) === ''
+      || !koord_note_line($p['note'] ?? '', 200) || !is_bool($p['hidden'] ?? false) || !is_bool($p['manual'] ?? false)
+      || (isset($p['link']) && !koord_note_line($p['link'], 1000))) {
+    return null;
+  }
+  $clean = ['id' => $p['id'], 'name' => $p['name']];
+  if (($p['note'] ?? '') !== '') $clean['note'] = $p['note'];
+  if (!empty($p['hidden'])) $clean['hidden'] = true;
+  if (!empty($p['manual'])) $clean['manual'] = true;
+  // '' is a mark too: this name belongs to nobody who has signed up.
+  if (isset($p['link'])) $clean['link'] = $p['link'];
+  return $clean;
+}
+
+function koord_revyster_clean_section($s) {
+  $options = is_array($s) ? ($s['options'] ?? null) : null;
+  $people = is_array($s) ? ($s['people'] ?? null) : null;
+  if (!is_string($s['id'] ?? null) || !preg_match('/^[a-z0-9]{1,40}$/', $s['id'])
+      || !koord_note_line($s['title'] ?? null, 100) || trim($s['title']) === ''
+      || !in_array($s['source'] ?? null, koord_revyster_sources(), true)
+      || !koord_note_line($s['boss'] ?? null, 200)
+      || !is_array($options) || !array_is_list($options) || count($options) > 50
+      || !is_array($people) || !array_is_list($people) || count($people) > 500) {
+    return null;
+  }
+  foreach ($options as $option) if (!koord_note_line($option, 500)) return null;
+  $clean = ['id' => $s['id'], 'title' => $s['title'], 'source' => $s['source'],
+    'options' => $options, 'boss' => $s['boss'], 'people' => []];
+  $seen = [];
+  foreach ($people as $p) {
+    $person = koord_revyster_clean_person($p);
+    if ($person === null || isset($seen[$person['id']])) return null;
+    $seen[$person['id']] = true;
+    $clean['people'][] = $person;
+  }
+  return $clean;
+}
+
+// Which form, and which of its questions hold the name and the areas. Not
+// checked against the form itself: it may have been deleted since, and the
+// rest must still be possible to save.
+function koord_revyster_clean_connection($c) {
+  if (!is_array($c) || !forms_valid_id($c['formId'] ?? null) || strlen($c['formId']) > 40
+      || !koord_note_line($c['formTitle'] ?? null, 300)
+      || !koord_note_line($c['nameField'] ?? null, 60) || $c['nameField'] === ''
+      || !koord_note_line($c['areaField'] ?? null, 60)) {
+    return null;
+  }
+  return ['formId' => $c['formId'], 'formTitle' => $c['formTitle'],
+    'nameField' => $c['nameField'], 'areaField' => $c['areaField']];
+}
+
+function koord_revyster_mutate($folder, $mutate) {
+  $path = koord_revyster_path($folder);
+  $dir = dirname($path);
+  if (!is_dir($dir) && !@mkdir($dir, 0770, true) && !is_dir($dir)) {
+    respond(500, ['error' => 'koord_storage_unavailable']);
+  }
+  return json_store_mutate($path, [], $mutate, 'koord_storage_unavailable', true, 0660);
+}
+
+function koord_revyster_save($body) {
+  $folder = koord_revyster_folder($body);
+  $rev = $body['rev'] ?? null;
+  $sections = $body['sections'] ?? null;
+  $connection = $body['connection'] ?? null;
+  if (!is_int($rev) || !is_array($sections) || !array_is_list($sections) || count($sections) > 60) {
+    respond(400, ['error' => 'invalid_shape']);
+  }
+  $clean = [];
+  foreach ($sections as $s) {
+    $section = koord_revyster_clean_section($s);
+    if ($section === null || isset($clean[$section['id']])) respond(400, ['error' => 'invalid_shape']);
+    $clean[$section['id']] = $section;
+  }
+  if ($connection !== null) {
+    $connection = koord_revyster_clean_connection($connection);
+    if ($connection === null) respond(400, ['error' => 'invalid_shape']);
+  }
+  $doc = koord_revyster_mutate($folder, function ($doc) use ($rev, $clean, $connection) {
+    $live = (int) ($doc['rev'] ?? 0);
+    if ($live !== $rev) respond(409, ['error' => 'stale']);
+    $doc['rev'] = $live + 1;
+    $doc['sections'] = array_values($clean);
+    $doc['connection'] = $connection;
+    return $doc;
+  });
+  respond(200, ['ok' => true, 'rev' => $doc['rev']]);
+}
+
+// Bosser is corrected for the next revy once this one is closed, so its own
+// are kept here. Everything else the tab reads stays with the revy already.
+// A re-run of Afslut keeps the first copy.
+function koord_revyster_archive($body) {
+  koord_revyster_mutate(koord_revyster_folder($body), function ($doc) {
+    if (!is_array($doc['bosser'] ?? null)) $doc['bosser'] = koord_revyster_live_bosses();
+    return $doc;
+  });
+  respond(200, ['ok' => true]);
 }
 
 // ── Koordinator notes (KOORD_DATA_DIR/notes.json) ──

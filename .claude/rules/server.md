@@ -43,7 +43,7 @@ Despite its name, `github_api()` is a local-disk stand-in for the GitHub Content
 
 ## Private stores (`json_store_*`)
 
-Every private JSON document (Budget, Formularer, Fællesspisning, Bandet, Kostume, Rekvisitten, Ninjas, Lokaler's file list, Teknikken/Lydfiler/Albums/Videoer, Koordinator's notes and checklist, Programkladde, Idéer) is read and saved through the helpers in "Private JSON documents" near the top of `update-data.php`; each store's `*_mutate()` is a thin wrapper around `json_store_mutate()`. **Never write into a live document** (`fopen 'c+'`, `ftruncate`), and don't add a store with its own lock/write code.
+Every private JSON document (Budget, Formularer, Fællesspisning, Bandet, Kostume, Rekvisitten, Ninjas, Lokaler's file list, Teknikken/Lydfiler/Albums/Videoer, Koordinator's notes, checklist and Revyster, Programkladde, Idéer) is read and saved through the helpers in "Private JSON documents" near the top of `update-data.php`; each store's `*_mutate()` is a thin wrapper around `json_store_mutate()`. **Never write into a live document** (`fopen 'c+'`, `ftruncate`), and don't add a store with its own lock/write code.
 
 - **Save**: temp file beside the target (`.<name>.tmp`) → every byte checked → `fsync` → `rename`. A full disk or a container stopped mid-save leaves the old version, and readers need no lock.
 - **Lock**: its own file, `.<name>.lock`, because the document is a new file after every save. Held until the handle from `json_store_lock()` is closed, so **keep the return value** (dropping it releases the lock at once).

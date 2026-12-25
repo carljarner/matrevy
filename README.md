@@ -127,7 +127,7 @@ It needs PHP, git, an internet connection and a test browser. Install the browse
 
 ## A new production
 
-Koordinator → **Arkivering**: generate the PDFs, then **Afslut revyen** (archives the year, empties Manus, Fravær and Fællesspisning (whose food amounts are saved on the active budget, so check that it's this revy's), files Lokalebooking under the revy and deletes the signed booking forms), then **Start ny revy** (name and folder for the next one).
+Koordinator → **Arkivering**: generate the PDFs, then **Afslut revyen** (archives the year, empties Manus, Fravær and Fællesspisning (whose food amounts are saved on the active budget, so check that it's this revy's), files Lokalebooking under the revy and deletes the signed booking forms), then **Start ny revy** (name and folder for the next one). When the new sign-up form exists, connect it on Koordinator → **Revyster**.
 
 ## Drift (operations)
 
