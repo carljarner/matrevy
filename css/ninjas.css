@@ -287,22 +287,6 @@ textarea.ninjas-field {
 .ninjas-filled.ninjas-color-purple { background: #ead9f1; }
 .ninjas-filled.ninjas-color-grey   { background: #e6e6e6; }
 
-/* --- Cues -------------------------------------------------------- */
-.ninjas-cue-table td {
-  vertical-align: top;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.ninjas-cue-table .ninjas-col-title { white-space: normal; }
-
-.ninjas-cue-col-instruktoer { min-width: 7.5rem; width: 7.5rem; }
-.ninjas-cue-col-startCue    { min-width: 7.5rem; width: 7.5rem; }
-.ninjas-cue-col-giverCue    { min-width: 13rem; }
-.ninjas-cue-col-slutCue     { min-width: 13rem; }
-.ninjas-cue-col-note        { min-width: 12rem; }
-
-
 /* --- Suggestion popup under a cell ---------------------------------- */
 .ninjas-suggest-pop {
   max-height: 14rem;

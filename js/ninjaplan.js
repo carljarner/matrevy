@@ -477,7 +477,7 @@ function ninjasPlanBuildActHead(group) {
   if (editing) {
     const extra = el('button', 'btn-small ninjaplan-extra-btn', 'Tilføj ekstra række');
     extra.type = 'button';
-    extra.title = 'Fx Bandintro. Vises også i Mikrofonplan og Cues.';
+    extra.title = 'Fx Bandintro. Vises også i Mikrofonplan.';
     extra.addEventListener('click', () => ninjasOpenExtraRowModal(group, null));
     head.appendChild(extra);
   }
@@ -546,7 +546,6 @@ function ninjasPlanBuildBox(row) {
     title.appendChild(btn);
   }
   head.appendChild(title);
-  // Cue is the Cues sheet's Giver cue: written in either place, shown in both.
   head.append(...ninjasPlanBuildText(row, 'giverCue', 'Cue', 'Hvem giver cue til hvem?'),
     ...ninjasPlanBuildText(row, 'taeppe', 'Tæppe', 'Hvornår åbnes og lukkes tæppet?'));
   box.appendChild(head);

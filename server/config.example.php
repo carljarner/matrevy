@@ -85,7 +85,7 @@ define('BAND_DATA_DIR', '/absolute/path/to/matrevy-band-data');
 define('KOSTUME_DATA_DIR', '/absolute/path/to/matrevy-kostume-data');
 
 // Absolute path on the server for the PRIVATE Ninjas, Mics & Cues datastore
-// (the mic plan and cue sheet: names per scene). Never a web-served folder.
+// (the ninja plan and mic plan: names per scene). Never a web-served folder.
 // Must be PHP-writable. Layout: <revyFolder>/ninjas.json, created on first
 // write.
 define('NINJAS_DATA_DIR', '/absolute/path/to/matrevy-ninjas-data');

@@ -636,7 +636,7 @@ if (isset($REKVISIT_ACTIONS[$action])) {
   handle_rekvisit($action, $rekvisitFolder, $body, $rekvisitIsBoss);
 }
 
-// ── Ninjas, Mics & Cues actions (ninjaplan, mic plan + cue sheet per revy) ──
+// ── Ninjas, Mics & Cues actions (ninjaplan + mic plan per revy) ──
 // Names per scene, so it lives in the private NINJAS_DATA_DIR. Fully open
 // at the revyst tier for the current production (the page's Rediger
 // toggle is UI only); one document per revy folder, and writes below boss
@@ -646,7 +646,7 @@ if (isset($REKVISIT_ACTIONS[$action])) {
 $NINJAS_ACTIONS = [
   'ninjas_read'             => 'revyst',
   'ninjas_set_mic_cell'     => 'revyst', // one {rowKey, micId} cell; '' clears
-  'ninjas_set_cue'          => 'revyst', // one {rowKey, field} cue cell; '' clears
+  'ninjas_set_cue'          => 'revyst', // one scene's cue or tæppe, {rowKey, field}; '' clears
   'ninjas_save_mics'        => 'revyst', // full replace of the mic columns
   'ninjas_upsert_extra_row' => 'revyst', // a hand-added row (Bandintro …)
   'ninjas_delete_extra_row' => 'revyst', // idempotent — also clears its cells
@@ -6705,7 +6705,7 @@ function handle_rekvisit($action, $folder, $body, $isBoss) {
 // ── Ninjas, Mics & Cues datastore (private, local files under NINJAS_DATA_DIR) ──
 //   NINJAS_DATA_DIR/<folder>/ninjas.json
 //     {mics:[{id, name, label, color}], micCells:{<rowKey>:{<micId>: text}},
-//      cues:{<rowKey>:{instruktoer, startCue, giverCue, slutCue, note, taeppe}},
+//      cues:{<rowKey>:{giverCue, taeppe}},
 //      extraRows:[{id, act, afterKey, title}],
 //      plan:{<rowKey>:{ind:[row], ud:[row], stage:[object]}},
 //        row = {id, name, people:[name], note}, object = see ninjas_stage_object()
@@ -6736,9 +6736,9 @@ function ninjas_colors() {
 }
 
 function ninjas_cue_fields() {
-  // taeppe is the Ninjaplan's "Tæppe"; the others are the Cues sheet's (the
-  // Ninjaplan's "Cue" is giverCue).
-  return ['instruktoer', 'startCue', 'giverCue', 'slutCue', 'note', 'taeppe'];
+  // The Ninjaplan's "Cue" and "Tæppe". giverCue is named after a column on
+  // the Cues tab, which is gone.
+  return ['giverCue', 'taeppe'];
 }
 
 function ninjas_valid_id($id) {

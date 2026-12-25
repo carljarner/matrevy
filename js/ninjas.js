@@ -1,7 +1,7 @@
 /* =========================================================
    Matematikrevyen – Ninjas, Mics & Cues (ninjas.html)
 
-   Three tabs, styled like Bandet's:
+   Two tabs, styled like Bandet's:
    - Ninjaplan: per scene who carries what in and out, a stage drawing,
      tæppevagt/brandvagt, and who is free. Lives in ninjaplan.js and
      ninja-stage.js (loaded before this file); the data and the rows are
@@ -9,9 +9,6 @@
    - Mikrofonplan: replaces the old Mic-plan spreadsheet — one row per
      scene (grouped by act), one column per mic (name, tape label, colour),
      a cell = who wears it (a name, "X", …).
-   - Cues: replaces the old Cueark — per scene Instruktør (read-only, the
-     scene's Instruktør role(s) from Manus), Start cue, Giver cue, Slut
-     cue, Bemærkninger.
 
    One document per revy, chosen in the revy picker top-right like
    Rekvisitten's (Arkiv's years + the current production). Rows come from
@@ -20,7 +17,7 @@
    revyen" leaves in archive/<folder>/snapshot/ for an older year, keyed
    by the scene's permanent uid, so a cell follows its scene when it is
    moved or renamed. Extra rows (Bandintro, …) are added by hand per act
-   and shown in all three tabs. Everything lives in the private NINJAS_DATA_DIR
+   and shown in both tabs. Everything lives in the private NINJAS_DATA_DIR
    store via authenticated ninjas_* actions.
 
    Any revyst can edit the current production (bosses any year), behind
@@ -110,7 +107,6 @@ async function ninjasApi(action, body, folder = ninjasFolder) {
 const NINJAS_TABS = [
   { key: 'ninjaplan', label: 'Ninjaplan' },
   { key: 'mikrofonplan', label: 'Mikrofonplan' },
-  { key: 'cues', label: 'Cues' },
 ];
 const NINJAS_TAB_KEY = 'matrevy-ninjas-tab';
 let ninjasActiveTab = (() => {
@@ -136,19 +132,9 @@ const NINJAS_COLORS = [
   { key: 'grey', label: 'Grå' },
 ];
 
-// Mirrors ninjas_cue_fields() in update-data.php.
-// `derived`: filled from Manus (the scene's Instruktør role), never edited.
-const NINJAS_CUE_COLUMNS = [
-  { key: 'instruktoer', label: 'Instruktør', derived: true },
-  { key: 'startCue', label: 'Start cue', suggestions: ['Lys', 'Band', 'Lyd', 'AV'] },
-  { key: 'giverCue', label: 'Giver cue' },
-  { key: 'slutCue', label: 'Slut cue' },
-  { key: 'note', label: 'Bemærkninger' },
-];
-
 // Each sheet has its own Rediger/Færdig toggle; only the active tab's
 // sheet is on screen, so the shared helpers read ninjasIsEditing().
-const ninjasEditing = { ninjaplan: false, mikrofonplan: false, cues: false };
+const ninjasEditing = { ninjaplan: false, mikrofonplan: false };
 let ninjasPrinting = false; // prints and the Ninjaplan's PDFs always render the read-only sheet
 function ninjasIsEditing() {
   return !ninjasPrinting && ninjasCanEdit() && !!ninjasEditing[ninjasActiveTab];
@@ -321,25 +307,6 @@ function ninjasCastNames(scene) {
 // Mirrors ROLE_CATEGORIES in manus.js/schedule.js.
 const NINJAS_ROLE_CATEGORIES = ['Instruktør', 'Koreograf', 'Skuespil', 'Sang/Rap', 'Dans', 'Kor', 'Statist', 'Ninja'];
 
-// A cast member with the Instruktør role — checked against `tags` first
-// (role only stores tags[0]), else the classified role, else a raw script
-// code (contains 'I', as in classifyRoleCode()).
-function ninjasIsInstructor(member) {
-  if (Array.isArray(member.tags) && member.tags.length) return member.tags.includes('Instruktør');
-  const role = (member.role || '').trim();
-  if (NINJAS_ROLE_CATEGORIES.includes(role)) return role === 'Instruktør';
-  return role.includes('I');
-}
-
-function ninjasInstructors(scene) {
-  const names = [];
-  for (const member of scene.cast || []) {
-    const name = member && typeof member.name === 'string' ? member.name.trim() : '';
-    if (name && ninjasIsInstructor(member) && !names.includes(name)) names.push(name);
-  }
-  return names.join(', ');
-}
-
 // Who is on stage in a scene: lowercased name → {name, roles}. Everyone but
 // those who only are Instruktør or Koreograf.
 function ninjasOnStage(scene) {
@@ -387,7 +354,7 @@ function ninjasSceneIsMedia(scene) {
 }
 
 // [{act, label, rows, all}] in Manus's act order. rows = [{key, title, cast,
-// instructors, onStage, extra?}], with the extra rows spliced in after their
+// onStage, extra?}], with the extra rows spliced in after their
 // afterKey (null = first in the act; an unknown afterKey = last in the act).
 // all = the same rows plus the videos and band jingles ({media: true, title}),
 // which the Ninjaplan needs to know who has a break.
@@ -411,12 +378,11 @@ function ninjasBuildGroups() {
       title: ninjasPlainTitle(scene.name || scene.title || (media ? 'Video' : 'Unavngivet scene')),
       media,
       cast: ninjasCastNames(scene),
-      instructors: ninjasInstructors(scene),
       onStage: ninjasOnStage(scene),
     });
   }
   const extras = (ninjasDoc ? ninjasDoc.extraRows : []).map((x) => ({
-    key: `x${x.id}`, title: x.title, media: false, cast: [], instructors: '', onStage: new Map(), extra: x,
+    key: `x${x.id}`, title: x.title, media: false, cast: [], onStage: new Map(), extra: x,
   }));
   for (const row of extras) group(row.extra.act);
   for (const g of groups) {
@@ -533,8 +499,6 @@ function ninjasRender() {
         : 'Der er ingen scener gemt for denne revy.'));
     } else if (ninjasActiveTab === 'ninjaplan') {
       root.appendChild(ninjasBuildPlanCard(groups));
-    } else if (ninjasActiveTab === 'cues') {
-      root.appendChild(ninjasBuildCuesCard(groups));
     } else {
       root.appendChild(ninjasBuildMicCard(groups));
     }
@@ -606,8 +570,9 @@ function ninjasToggleEditing() {
   ninjasRender();
 }
 
-// ── Cell commits (shared by both sheets) ─────────────────────
-// cellId = 'mic|<rowKey>|<micId>' or 'cue|<rowKey>|<field>'.
+// ── Cell commits (the mics and the Ninjaplan's texts) ────────
+// cellId = 'mic|<rowKey>|<micId>' or 'cue|<rowKey>|<field>', where the field
+// is one of the Ninjaplan's: giverCue ("Cue") or taeppe ("Tæppe").
 function ninjasGetLocal(cellId) {
   const [kind, rowKey, key] = cellId.split('|');
   const map = kind === 'mic' ? ninjasDoc.micCells : ninjasDoc.cues;
@@ -746,8 +711,8 @@ function ninjasWireSuggestions(input, getOptions, onPick) {
   });
 }
 
-// ── Act heading row (both sheets) ────────────────────────────
-// Printouts start a new page at Akt 3 (Akt 1-2 on page one, Akt 3 and
+// ── Act heading row ──────────────────────────────────────────
+// The printout starts a new page at Akt 3 (Akt 1-2 on page one, Akt 3 and
 // Ekstranumre on page two — see .ninjas-print-break in ninjas.css). On
 // screen the header row follows the page instead (siteStickyHead).
 const NINJAS_PRINT_BREAK_ACT = '3';
@@ -1071,73 +1036,6 @@ function ninjasConfirm(title, description, confirmLabel, onConfirm) {
   actions.appendChild(confirmBtn);
 }
 
-// ── Cues ─────────────────────────────────────────────────────
-function ninjasBuildCuesCard(groups) {
-  const card = el('section', 'card ninjas-sheet-card');
-  card.appendChild(ninjasCardHead('Cues'));
-  const wrap = el('div', 'ninjas-table-wrap');
-  const table = el('table', 'ninjas-table ninjas-cue-table site-sheet site-sheet-lines' + (ninjasIsEditing() ? ' ninjas-editing' : ''));
-
-  const buildHeadRow = () => {
-    const headRow = el('tr', 'ninjas-head-row');
-    headRow.appendChild(el('th', 'ninjas-col-title')); // scene titles — no heading
-    for (const col of NINJAS_CUE_COLUMNS) headRow.appendChild(el('th', `ninjas-cue-col-${col.key}`, col.label));
-    return headRow;
-  };
-  const thead = el('thead');
-  thead.appendChild(buildHeadRow());
-  table.appendChild(thead);
-
-  const tbody = el('tbody');
-  for (const group of groups) {
-    tbody.appendChild(ninjasActRow(group, 1 + NINJAS_CUE_COLUMNS.length));
-    for (const row of group.rows) tbody.appendChild(ninjasCueRow(group, row));
-  }
-  table.appendChild(tbody);
-  wrap.appendChild(table);
-  card.appendChild(wrap);
-  // The header row follows the page down the sheet.
-  siteStickyHead(table.tHead);
-  return card;
-}
-
-function ninjasCueRow(group, row) {
-  const tr = el('tr', 'ninjas-row');
-  tr.appendChild(ninjasTitleCell(group, row));
-  for (const col of NINJAS_CUE_COLUMNS) {
-    const cellId = `cue|${row.key}|${col.key}`;
-    const td = el('td', `ninjas-cue-cell ninjas-cue-col-${col.key}`);
-    if (col.derived) {
-      // Read-only: the scene's Instruktør role(s) in Manus.
-      td.textContent = row.instructors;
-      td.classList.add('ninjas-cue-derived');
-      if (!row.extra) td.title = 'Fra Manus (rollen Instruktør)';
-      tr.appendChild(td);
-      continue;
-    }
-    if (!ninjasIsEditing()) {
-      td.textContent = ninjasGetLocal(cellId);
-      tr.appendChild(td);
-      continue;
-    }
-    const ta = el('textarea', 'site-inline-field ninjas-field ninjas-autogrow');
-    ta.rows = 1;
-    ta.maxLength = 1000;
-    ta.value = ninjasGetLocal(cellId);
-    ta.setAttribute('aria-label', `${col.label}, ${row.title}`);
-    ta.addEventListener('input', () => ninjasAutogrow(ta));
-    const commit = () => ninjasCommitCell(cellId, ta.value, null);
-    ta.addEventListener('change', commit);
-    if (col.suggestions) {
-      ninjasWireSuggestions(ta, () => col.suggestions, commit);
-    }
-    ninjasWireCommitKeys(ta);
-    td.appendChild(ta);
-    tr.appendChild(td);
-  }
-  return tr;
-}
-
 // ── Extra rows (Bandintro, …) ────────────────────────────────
 // row null = a new extra row in this act.
 function ninjasOpenExtraRowModal(group, row) {
@@ -1160,13 +1058,13 @@ function ninjasOpenExtraRowModal(group, row) {
   const placement = siteCreateDropdownField(options, options.some((o) => o.value === initial) ? initial : '', 'Vælg');
   form.appendChild(siteEditField('Titel', title));
   form.appendChild(siteEditField('Placering', placement));
-  form.appendChild(el('p', 'site-muted ninjas-modal-note', 'Ekstra rækker kommer ikke fra Manus og vises i både Ninjaplan, Mikrofonplan og Cues.'));
+  form.appendChild(el('p', 'site-muted ninjas-modal-note', 'Ekstra rækker kommer ikke fra Manus og vises i både Ninjaplan og Mikrofonplan.'));
 
   actions.classList.add('ninjas-modal-actions');
   if (row) {
     const del = ninjasPillBtn('Slet', 'site-btn-danger');
     del.addEventListener('click', () => {
-      ninjasConfirm('Slet rækken?', `${row.title} fjernes med det, der står om den i Ninjaplan, Mikrofonplan og Cues.`, 'Slet', async () => {
+      ninjasConfirm('Slet rækken?', `${row.title} fjernes med det, der står om den i Ninjaplan og Mikrofonplan.`, 'Slet', async () => {
         const result = await ninjasApi('ninjas_delete_extra_row', { id: row.extra.id });
         if (!result.ok) {
           if (result.message) siteShowToast(result.message);
