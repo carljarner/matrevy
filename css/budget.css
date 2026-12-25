@@ -1183,7 +1183,10 @@ tr.budget-row-filler td {
   pointer-events: none;
 }
 
-.streg-table .streg-add-row td {
+/* .site-sheet-lines is in the selector so this also beats style.css's own
+   rule for the last cell, which otherwise keeps a short line under the ✕
+   column. */
+.streg-table.site-sheet-lines .streg-add-row td {
   box-shadow: none;
   padding-top: 0.6rem;
 }
