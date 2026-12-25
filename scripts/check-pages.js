@@ -267,7 +267,9 @@ async function fillWithContent(dir, server) {
       const revyster = await call('koord_revyster_read', { folder });
       await call('koord_revyster_save', { folder, rev: revyster.rev,
         sections: [{ id: 'band', title: 'Band', source: 'band', options: ['Band'], boss: 'Bandboss',
-          people: [{ id: 'a1', name: 'Anden Person', note: 'Note', manual: true }] }],
+          people: [{ id: 'a1', name: 'Anden Person', manual: true }] },
+        { id: 'manuskript', title: 'Manuskript', source: 'forfattere', options: [], boss: 'Manusbosser',
+          people: [{ id: 'a2', name: 'Test', text: "Test Testesen '24" }] }],
         connection: { formId: id, formTitle: 'Tilmelding', nameField: 'navn', areaField: 'lave' } });
       await call('koord_revyster_fields', { formId: id });
       // Only names and areas belong on the tab, the rest stays in Formularer.

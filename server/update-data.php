@@ -7687,8 +7687,9 @@ function koord_checklist_save($body) {
 // site and are never copied in here: `source` says where, `options` which
 // answers in the sign-up form belong to it, and `boss` which of Forside's
 // Bosser are its bosses. `people` only holds what is added on the tab: a name
-// typed in by hand (`manual`), or a note, a hidden mark or a hand-made link
-// to a sign-up on a name from the source. js/revyster.js puts it together.
+// typed in by hand (`manual`), or a hidden mark, a hand-made link to a sign-up
+// or a correction (`text`, for Manuskript's writers, who are lines of text) on
+// a name from the source. js/revyster.js puts it together.
 // `rev` counts the saves, like the checklist's.
 
 function koord_revyster_sources() {
@@ -7804,7 +7805,7 @@ function koord_revyster_fields($body) {
 function koord_revyster_band($folder) {
   $out = [];
   foreach (json_store_read(band_doc_path($folder))['instruments'] ?? [] as $row) {
-    if (trim($row['navn'] ?? '') !== '') $out[] = ['name' => $row['navn'], 'note' => $row['name'] ?? ''];
+    if (trim($row['navn'] ?? '') !== '') $out[] = ['name' => $row['navn']];
   }
   return $out;
 }
@@ -7842,12 +7843,12 @@ function koord_revyster_read($body) {
 function koord_revyster_clean_person($p) {
   if (!is_array($p) || !is_string($p['id'] ?? null) || !preg_match('/^[a-z0-9]{1,40}$/', $p['id'])
       || !koord_note_line($p['name'] ?? null, 200) || trim($p['name']) === ''
-      || !koord_note_line($p['note'] ?? '', 200) || !is_bool($p['hidden'] ?? false) || !is_bool($p['manual'] ?? false)
+      || !koord_note_line($p['text'] ?? '', 200) || !is_bool($p['hidden'] ?? false) || !is_bool($p['manual'] ?? false)
       || (isset($p['link']) && !koord_note_line($p['link'], 1000))) {
     return null;
   }
   $clean = ['id' => $p['id'], 'name' => $p['name']];
-  if (($p['note'] ?? '') !== '') $clean['note'] = $p['note'];
+  if (($p['text'] ?? '') !== '') $clean['text'] = $p['text'];
   if (!empty($p['hidden'])) $clean['hidden'] = true;
   if (!empty($p['manual'])) $clean['manual'] = true;
   // '' is a mark too: this name belongs to nobody who has signed up.

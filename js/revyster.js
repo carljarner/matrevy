@@ -1,8 +1,7 @@
 /* =========================================================
    Matematikrevyen – Koordinator's "Revyster" tab (koordinator.html)
 
-   Who is in the revy, and in which areas: one box per area (the same ones
-   as in the Program), and under them a list of everybody.
+   Who is in the revy: one box per area, the same ones as in the Program.
 
    Hardly any names are typed in here. The sign-up form connected by hand
    gives everybody's names and nothing else about them (phone numbers, food
@@ -11,12 +10,13 @@
    Bosser), from what people ticked in the form, or, for the few areas
    nobody else keeps, from here. All of it is read fresh every time the tab
    is opened. What is saved is only what belongs to the tab: the areas, the
-   connection, names typed in by hand, and notes, hidden marks and hand-made
-   links on names from elsewhere.
+   connection, names typed in by hand, and hidden marks, hand-made links and
+   corrections on names from elsewhere.
 
    The other lists say "Anna", "Anna T." or "Anna**" where the form says
    the full name, so most of this file is about finding out who is who
-   (koordRevBuildModel).
+   (koordRevBuildModel). Manuskript is different: writers don't have to sign
+   up, so below its bosses it is lines of text (koordRevIsText).
 
    Loaded before koordinator.js, whose helpers it uses, so nothing here may
    run anything from there while loading. createElement/textContent only,
@@ -37,7 +37,7 @@ const KOORD_REV_SOURCES = [
   { value: 'instruktoer', label: 'Manus: instruktører', place: 'Manus', page: 'manus' },
   { value: 'koreograf', label: 'Manus: koreografer', place: 'Manus', page: 'manus' },
   { value: 'sangboss', label: 'Manus: sangboss', place: 'Manus', page: 'manus' },
-  { value: 'forfattere', label: 'Manus: forfattere', place: 'Manus', page: 'manus' },
+  { value: 'forfattere', label: 'Manus: forfattere (linjer, der kan rettes)', place: 'Manus', page: 'manus' },
   { value: 'band', label: 'Bandet: Bandmedlemmer', place: 'Bandet', page: 'band' },
   { value: 'rekvisit', label: 'Rekvisitten: Hvem, hvornår?', place: 'Rekvisitten', page: 'rekvisitten' },
 ];
@@ -71,7 +71,6 @@ function koordRevSource(value) {
 
 // ── State ────────────────────────────────────────────────────
 const KOORD_REV_REVY_KEY = 'matrevy-koord-rev-revy';
-const KOORD_REV_LIST_COLLAPSED_KEY = 'matrevy-koord-rev-list-collapsed';
 
 let koordRevFolder = null;    // the picked revy; null until the tab is first shown
 let koordRevLive = null;      // {form, bosser, band, rekvisit, scenes, cast}: what the names are read from
@@ -82,8 +81,6 @@ let koordRevSeen = '';        // the last read, to skip a redraw when nothing is
 let koordRevLoadError = null;
 let koordRevSaveError = null;
 let koordRevEditing = false;
-let koordRevQuery = '';
-let koordRevFilter = 'alle';  // 'alle' | 'mangler' | 'uden'
 let koordRevDragSection = null;
 
 // ── The saved document ───────────────────────────────────────
@@ -100,16 +97,16 @@ function koordRevShape(doc) {
       options: s.options.slice(),
       boss: s.boss,
       people: (s.people || []).map((p) => {
-        const note = (p.note || '').trim();
+        const text = (p.text || '').trim();
         return {
           id: p.id,
           name: (p.name || '').trim().slice(0, 200), // the server's limit
-          ...(note ? { note } : {}),
+          ...(text ? { text } : {}),
           ...(p.hidden ? { hidden: true } : {}),
           ...(p.manual ? { manual: true } : {}),
           ...(typeof p.link === 'string' ? { link: p.link } : {}),
         };
-      }).filter((p) => p.name && (p.manual || p.note || p.hidden || 'link' in p)),
+      }).filter((p) => p.name && (p.manual || p.text || p.hidden || 'link' in p)),
     })),
     connection: doc.connection ? {
       formId: doc.connection.formId,
@@ -281,8 +278,6 @@ function koordRevPickFolder(folder) {
   koordRevDraft = null;
   koordRevLoadError = null;
   koordRevEditing = false;
-  koordRevQuery = '';
-  koordRevFilter = 'alle';
   try { localStorage.setItem(KOORD_REV_REVY_KEY, folder); } catch (e) { /* ignore */ }
 }
 
@@ -370,16 +365,15 @@ function koordRevWithRole(test) {
   return [...names].map((name) => ({ name }));
 }
 
-// "Anna '24, Bo '22 og Test '24" → names with the year they wrote it
-// as a note. The apostrophe ends up on either side of the number.
+// "Anna '24, Bo '22 og Test '24" → names with the year behind them. The
+// apostrophe ends up on either side of the number.
 function koordRevAuthors() {
   const found = new Map();
   koordRevLive.scenes.filter((scene) => !koordRevIsPool(scene)).forEach((scene) => {
     String(scene.writtenBy || '').split(/\s*(?:,|\\?&|\bog\b)\s*/).forEach((text) => {
       const [, name, year] = /^(.*?)[\s'’`´]*(\d{2})?['’`´]?\s*$/.exec(text.trim()) || [];
       if (!name) return;
-      const note = year ? `'${year}` : '';
-      found.set(`${name} ${note}`, { name, note });
+      found.set(`${name} ${year}`, { name, year });
     });
   });
   return [...found.values()];
@@ -390,6 +384,11 @@ function koordRevBosses(role) {
   const wanted = koordRevNameKey(role);
   const line = wanted && (koordRevLive.bosser || []).find((r) => koordRevNameKey(r.role) === wanted);
   return line ? line.names.split(/\s*(?:,|&|\bog\b)\s*/).filter(Boolean).map((name) => ({ name })) : [];
+}
+
+// Whether an area is lines of text instead of people (Manuskript).
+function koordRevIsText(section) {
+  return section.source === 'forfattere';
 }
 
 function koordRevSourceNames(section) {
@@ -412,17 +411,17 @@ function koordRevSourceNames(section) {
 function koordRevLines(section, ticked) {
   const saved = new Map(section.people.map((p) => [p.id, p]));
   const lines = [];
-  const add = (from, list) => list.forEach(({ name, note = '', person = null }) => {
+  const add = (from, list) => list.forEach(({ name, year = '', person = null }) => {
     const clean = koordRevCleanName(name);
     if (!clean) return;
     const id = koordFraCastRowId(clean);
-    lines.push({ from, id, name: clean, note, person, entry: saved.get(id) || null, boss: from === 'boss' });
+    lines.push({ from, id, name: clean, year, person, entry: saved.get(id) || null, boss: from === 'boss' });
   });
   add('source', koordRevSourceNames(section));
   if (section.source === 'form') add('source', ticked.map((person) => ({ name: person.name, person })));
   if (section.source !== 'forside') add('boss', koordRevBosses(section.boss));
   section.people.filter((p) => p.manual && koordRevCleanName(p.name)).forEach((entry) => {
-    lines.push({ from: 'manual', id: entry.id, name: koordRevCleanName(entry.name), note: '', person: null, entry, boss: false });
+    lines.push({ from: 'manual', id: entry.id, name: koordRevCleanName(entry.name), year: '', person: null, entry, boss: false });
   });
   return lines;
 }
@@ -458,10 +457,11 @@ function koordRevMatchLines(lines, ticked, signedUp, byHand) {
 
 // Everything the tab shows:
 //   signedUp   everybody in the form
-//   strays     the names that are only on a list
-//   areas      per section: `members` ({person, lines, boss, note, autoNote}),
-//              `offers` (ticked the area, but aren't in it) and `hidden`
-//              ({name, lines}, taken out with ✕)
+//   areas      per section: `members` ({person, lines, boss}; a person who is
+//              only on a list, not in the form, is a `stray`), `texts` (the
+//              lines of a text area: {line, imported, text}), `offers` (ticked
+//              the area, but aren't in it) and `hidden` ({name, lines}, taken
+//              out with ✕)
 //   connected  whether there is a form to compare the names with
 function koordRevBuildModel() {
   const { sections } = koordRevDraft;
@@ -490,7 +490,10 @@ function koordRevBuildModel() {
 
   const areas = sections.map((section) => {
     const ticked = signedUp.filter((p) => p.picked.some((option) => section.options.includes(option)));
-    const lines = koordRevLines(section, ticked);
+    const isText = koordRevIsText(section);
+    // In a text area what is typed in by hand is just another line of text.
+    const [typed, lines] = [[], []];
+    koordRevLines(section, ticked).forEach((line) => (isText && line.from === 'manual' ? typed : lines).push(line));
     koordRevMatchLines(lines, ticked, signedUp, byHand);
 
     const members = new Map();
@@ -518,19 +521,29 @@ function koordRevBuildModel() {
     }
 
     const byName = (a, b) => a.name.localeCompare(b.name, 'da', { sensitivity: 'base' });
-    const distinct = (list) => [...new Set(list.filter(Boolean))].join(', ');
-    const list = [...members.values()].map((member) => ({
-      ...member,
-      boss: member.lines.some((line) => line.boss),
-      note: distinct(member.lines.map((line) => line.entry && (line.entry.note || '').trim())),
-      autoNote: distinct(member.lines.map((line) => line.note)),
-    })).sort((a, b) => (b.boss - a.boss) || byName(a.person, b.person));
-    list.forEach((member) => member.person.areas.push({ section, member }));
+    const all = [...members.values()].map((member) => ({ ...member, boss: member.lines.some((line) => line.boss) }))
+      .sort((a, b) => (b.boss - a.boss) || byName(a.person, b.person));
+    const people = isText ? all.filter((member) => member.boss) : all;
+    people.forEach((member) => member.person.areas.push({ section, member }));
     offers.forEach((person) => person.offered.push(section));
-    return { section, members: list, offers: offers.sort(byName), hidden: [...hidden.values()].sort(byName) };
+    const texts = isText ? koordRevTexts(all.filter((member) => !member.boss), typed) : [];
+    return { section, members: people, texts, offers: offers.sort(byName), hidden: [...hidden.values()].sort(byName) };
   });
 
-  return { signedUp, strays, areas, connected: Boolean(koordRevDraft.connection && koordRevLive.form) };
+  return { signedUp, areas, connected: Boolean(koordRevDraft.connection && koordRevLive.form) };
+}
+
+// A text area's lines, written like in the Program ("Anna Testesen '24"): the
+// ones from Manus until they are corrected here, and the ones typed in.
+function koordRevTexts(members, typed) {
+  const fromManus = members.map(({ person, lines }) => {
+    const line = lines.find((l) => l.entry && l.entry.text) || lines[0];
+    const years = [...new Set(lines.map((l) => l.year).filter(Boolean))].sort().map((year) => `'${year}`).join(', ');
+    const imported = [person.name, years].filter(Boolean).join(' ');
+    return { line, lines, imported, text: (line.entry && line.entry.text) || imported };
+  });
+  return fromManus.concat(typed.map((line) => ({ line, lines: [line], imported: '', text: line.entry.name })))
+    .sort((a, b) => a.text.localeCompare(b.text, 'da', { sensitivity: 'base' }));
 }
 
 // An offer that was taken away has its own id, so it doesn't also hide the
@@ -565,24 +578,15 @@ function renderRevysterTab(container) {
   }
   const card = el('section', 'card koord-rev-card');
   card.id = 'koord-rev-card';
-  const list = el('section', 'card koord-rev-list-card');
-  list.id = 'koord-rev-list-card';
-  container.append(card, list);
+  container.appendChild(card);
   koordRevRender();
   if (options.length) koordRevLoad();
 }
 
 function koordRevRender() {
   const card = document.getElementById('koord-rev-card');
-  const listCard = document.getElementById('koord-rev-list-card');
-  if (!card || !listCard) return;
+  if (!card) return;
   const model = koordRevDraft ? koordRevBuildModel() : null;
-  listCard.hidden = !model;
-  koordRevRenderAreas(card, model);
-  if (model) koordRevRenderList(listCard, model);
-}
-
-function koordRevRenderAreas(card, model) {
   card.textContent = '';
   const options = koordLokRevyOptions();
   const head = el('div', 'koord-rev-head');
@@ -647,7 +651,7 @@ function koordRevIntro(model) {
     return intro;
   }
   intro.textContent = `${model.signedUp.length} ${model.signedUp.length === 1 ? 'person har' : 'personer har'} tilmeldt sig. Klik på et navn for at se områder eller rette, hvem det er.`;
-  if (model.strays.length) {
+  if (model.areas.some(({ section, members }) => members.some((m) => koordRevIsMissing(m.person, section)))) {
     intro.append(' ', el('span', 'koord-rev-stray', 'Røde navne'), ' står på en liste, men blev ikke fundet i tilmeldingen.');
   }
   return intro;
@@ -685,7 +689,7 @@ function koordRevDropSection(before) {
 // ── One area ─────────────────────────────────────────────────
 
 function koordRevBuildArea(area, model) {
-  const { section, members, offers, hidden } = area;
+  const { section, members, texts, offers, hidden } = area;
   const box = el('section', 'koord-rev-area');
   box.dataset.sectionId = section.id;
 
@@ -708,7 +712,7 @@ function koordRevBuildArea(area, model) {
     koordWireDropHighlight(box, () => koordRevDropSection(section));
   }
   const title = el('h3', 'koord-rev-area-title', section.title);
-  title.append(' ', el('span', 'koord-rev-count', `(${members.length})`));
+  title.append(' ', el('span', 'koord-rev-count', `(${members.length + texts.length})`));
   head.appendChild(title);
   if (koordRevEditing) {
     const edit = el('button', 'btn-small', 'Rediger');
@@ -729,6 +733,7 @@ function koordRevBuildArea(area, model) {
 
   const list = el('ul', 'koord-rev-people');
   members.forEach((member) => list.appendChild(koordRevBuildMember(section, member, model)));
+  texts.forEach((item) => list.appendChild(koordRevBuildText(section, item)));
   if (koordRevEditing) {
     section.people.filter((p) => p.manual && !koordRevCleanName(p.name))
       .forEach((entry) => list.appendChild(koordRevBuildNewLine(section, entry, model)));
@@ -736,7 +741,7 @@ function koordRevBuildArea(area, model) {
   if (list.childElementCount) box.appendChild(list);
   else if (!offers.length) box.appendChild(el('p', 'koord-rev-none', koordRevEmptyText(section)));
 
-  if (offers.length) box.appendChild(koordRevBuildOffers(section, offers, members.length));
+  if (offers.length) box.appendChild(koordRevBuildOffers(section, offers, list.childElementCount));
   if (koordRevEditing) {
     hidden.forEach((item) => {
       const row = el('div', 'koord-rev-row koord-rev-hidden');
@@ -770,10 +775,15 @@ function koordRevSmallBtn(label, title, onClick) {
   return btn;
 }
 
+// On a list without having signed up, where that is worth marking.
+function koordRevIsMissing(person, section) {
+  return Boolean(person.stray) && !koordRevIsText(section);
+}
+
 function koordRevNameBtn(person, model, section) {
   const btn = el('button', 'koord-rev-name', person.name);
   btn.type = 'button';
-  if (person.stray && model.connected) {
+  if (koordRevIsMissing(person, section) && model.connected) {
     btn.classList.add('koord-rev-stray');
     btn.title = 'Ikke fundet i tilmeldingen';
     btn.setAttribute('aria-label', `${person.name}, ikke fundet i tilmeldingen`);
@@ -787,34 +797,44 @@ function koordRevBuildMember(section, member, model) {
   row.appendChild(koordRevNameBtn(member.person, model, section));
   if (member.boss) row.appendChild(el('span', 'koord-rev-boss', 'Boss'));
 
-  if (!koordRevEditing) {
-    const note = member.note || member.autoNote;
-    if (note) row.appendChild(el('span', 'koord-rev-note', note));
-    return row;
-  }
+  if (koordRevEditing) row.appendChild(koordRevRemoveBtn(section, member.person.name, member.lines));
+  return row;
+}
 
-  // A note typed here replaces the one from the source (the instrument from
-  // Bandet), which stays as the placeholder.
-  const target = member.lines.find((line) => line.entry && line.entry.note) || member.lines[0];
-  const note = document.createElement('input');
-  note.type = 'text';
-  note.className = 'site-inline-field koord-rev-note-input';
-  note.maxLength = 200;
-  note.value = member.note;
-  note.placeholder = member.autoNote || 'Note';
-  note.setAttribute('aria-label', `Note til ${member.person.name}`);
-  note.addEventListener('input', () => {
-    member.lines.forEach((line) => { if (line.entry) delete line.entry.note; });
-    target.entry = koordRevEntry(section, target);
-    target.entry.note = note.value;
+// A line in a text area: a plain field, also outside edit mode.
+function koordRevBuildText(section, { line, lines, imported, text }) {
+  const row = el('li', 'koord-rev-row');
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.className = 'site-inline-field koord-rev-text';
+  input.maxLength = 200;
+  input.value = text;
+  input.setAttribute('aria-label', `Linje i ${section.title}`);
+  input.addEventListener('input', () => {
+    const entry = koordRevEntry(section, line);
+    const typed = input.value.trim();
+    if (line.from === 'manual') entry.name = typed;
+    // Emptied or typed back: the name from Manus again.
+    else if (!typed || typed === imported) delete entry.text;
+    else entry.text = typed;
     koordRevChanged();
   });
-  row.appendChild(note);
+  input.addEventListener('blur', () => { if (!input.value.trim()) input.value = imported; });
+  input.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.isComposing) return;
+    const fields = [...input.closest('.koord-rev-people').querySelectorAll('.koord-rev-text')];
+    (fields[fields.indexOf(input) + 1] || { focus: () => input.blur() }).focus();
+  });
+  row.appendChild(input);
+  if (koordRevEditing) row.appendChild(koordRevRemoveBtn(section, text, lines));
+  return row;
+}
 
-  const remove = koordLokRemoveBtn(`Fjern ${member.person.name} fra ${section.title}`, () => {
+function koordRevRemoveBtn(section, name, lines) {
+  const remove = koordLokRemoveBtn(`Fjern ${name} fra ${section.title}`, () => {
     // A name typed in here is deleted. One from elsewhere would come back by
     // itself, so it is marked instead.
-    member.lines.forEach((line) => {
+    lines.forEach((line) => {
       if (line.from === 'manual') section.people = section.people.filter((p) => p !== line.entry);
       else koordRevEntry(section, line).hidden = true;
     });
@@ -823,8 +843,7 @@ function koordRevBuildMember(section, member, model) {
   });
   remove.classList.add('site-icon-btn-sm');
   remove.setAttribute('aria-label', remove.title);
-  row.appendChild(remove);
-  return row;
+  return remove;
 }
 
 // Ticked the area in the form, but isn't on its list. Early on that is
@@ -976,7 +995,7 @@ function koordRevOpenSectionModal(section) {
   if (section) {
     const del = koordPillBtn('Slet', 'site-btn-danger');
     del.addEventListener('click', () => {
-      koordMpDeleteConfirm(`Slet "${section.title}"?`, 'Navne og noter, der er skrevet ind her, bliver også slettet.', () => {
+      koordMpDeleteConfirm(`Slet "${section.title}"?`, 'Navne, der er skrevet ind her, bliver også slettet.', () => {
         close();
         koordRevDraft.sections = koordRevDraft.sections.filter((s) => s.id !== section.id);
         koordRevChanged();
@@ -1008,88 +1027,7 @@ function koordRevOpenSectionModal(section) {
   if (!section) title.focus();
 }
 
-// ── Everybody ────────────────────────────────────────────────
-
-function koordRevRenderList(card, model) {
-  const hadSearch = document.activeElement && document.activeElement.id === 'koord-rev-search';
-  card.textContent = '';
-  const people = [...model.signedUp, ...model.strays]
-    .sort((a, b) => a.name.localeCompare(b.name, 'da', { sensitivity: 'base' }));
-  const body = koordCollapsibleCard(card, `Alle revyster (${people.length})`, KOORD_REV_LIST_COLLAPSED_KEY);
-  if (!people.length) {
-    body.appendChild(el('p', 'koord-lok-empty', 'Ingen endnu'));
-    return;
-  }
-
-  const filters = [{ key: 'alle', label: 'Alle', test: () => true }];
-  if (model.connected) {
-    filters.push({ key: 'mangler', label: 'Ikke tilmeldt', test: (p) => p.stray },
-      { key: 'uden', label: 'Uden område', test: (p) => !p.areas.length });
-  }
-  if (!filters.some((f) => f.key === koordRevFilter)) koordRevFilter = 'alle';
-
-  const bar = el('div', 'koord-rev-list-bar');
-  const search = document.createElement('input');
-  search.type = 'search';
-  search.id = 'koord-rev-search';
-  search.className = 'koord-rev-search';
-  search.placeholder = 'Søg...';
-  search.setAttribute('aria-label', 'Søg i revysterne');
-  search.value = koordRevQuery;
-  bar.appendChild(search);
-  if (filters.length > 1) {
-    const segmented = el('div', 'site-segmented');
-    filters.forEach((filter) => {
-      const btn = el('button', filter.key === koordRevFilter ? 'active' : null, filter.label);
-      btn.type = 'button';
-      btn.appendChild(el('span', 'koord-rev-filter-count', `(${people.filter(filter.test).length})`));
-      btn.addEventListener('click', () => { koordRevFilter = filter.key; koordRevRender(); });
-      segmented.appendChild(btn);
-    });
-    bar.appendChild(segmented);
-  }
-  body.appendChild(bar);
-
-  const wrap = el('div', 'koord-lok-table-wrap');
-  const table = el('table', 'site-sheet site-sheet-lines site-sheet-unpin koord-rev-table');
-  const thead = el('thead');
-  const headRow = el('tr');
-  headRow.append(el('th', 'koord-rev-col-name', 'Navn'), el('th', null, 'Områder'));
-  thead.appendChild(headRow);
-  table.appendChild(thead);
-  const tbody = el('tbody');
-  const shown = people.filter(filters.find((f) => f.key === koordRevFilter).test).map((person) => {
-    const tr = el('tr');
-    const name = el('td', 'koord-rev-col-name');
-    name.appendChild(koordRevNameBtn(person, model, null));
-    const areas = el('td', null, person.areas.map(({ section }) => section.title).join(', '));
-    if (person.offered.length) {
-      areas.append(person.areas.length ? ', ' : '',
-        el('span', 'koord-rev-offered', `${person.offered.map((s) => s.title).join(', ')} (kun meldt sig)`));
-    }
-    tr.append(name, areas);
-    tbody.appendChild(tr);
-    return { tr, text: tr.textContent.toLowerCase() };
-  });
-  table.appendChild(tbody);
-  wrap.appendChild(table);
-  body.appendChild(wrap);
-  const none = el('p', 'koord-lok-empty', 'Ingen passer.');
-  body.appendChild(none);
-
-  // Filtered in place, so the search field keeps its focus.
-  const apply = () => {
-    const words = koordRevQuery.trim().toLowerCase().split(/\s+/);
-    shown.forEach(({ tr, text }) => { tr.hidden = !words.every((word) => text.includes(word)); });
-    none.hidden = shown.some(({ tr }) => !tr.hidden);
-    wrap.hidden = !none.hidden;
-    siteScheduleStickyHeads();
-  };
-  search.addEventListener('input', () => { koordRevQuery = search.value; apply(); });
-  apply();
-  siteStickyHead(thead);
-  if (hadSearch) search.focus();
-}
+// ── One person ───────────────────────────────────────────────
 
 // One person's areas and, for a name from one of the lists, whose sign-up it is.
 // What they answered in the form is only in Formularer. `section` is
@@ -1099,17 +1037,16 @@ function koordRevOpenPerson(person, model, section) {
   modal.classList.add('koord-rev-person-modal');
 
   const areas = el('ul', 'koord-rev-people');
-  const addArea = (title, isBoss, ...notes) => {
+  const addArea = (title, isBoss, note) => {
     const row = el('li', 'koord-rev-row');
     row.appendChild(el('span', null, title));
     if (isBoss) row.appendChild(el('span', 'koord-rev-boss', 'Boss'));
-    const note = notes.filter(Boolean).join(', ');
     if (note) row.appendChild(el('span', 'koord-rev-note', note));
     areas.appendChild(row);
   };
   person.areas.forEach(({ section: s, member }) => {
     const other = [...new Set(member.lines.map((line) => line.name))].filter((name) => name !== person.name);
-    addArea(s.title, member.boss, member.note || member.autoNote,
+    addArea(s.title, member.boss,
       other.length ? `skrevet som ${other.map((n) => `"${n}"`).join(' og ')}` : '');
   });
   person.offered.forEach((s) => addArea(s.title, false, 'har meldt sig, men står ikke på listen'));
@@ -1117,7 +1054,7 @@ function koordRevOpenPerson(person, model, section) {
     areas.childElementCount ? areas : el('p', 'koord-lok-hint', 'Ingen endnu'));
 
   // Not for a name that comes from the form itself.
-  const lines = person.areas.filter((a) => !section || a.section === section)
+  const lines = person.areas.filter((a) => a.section === section)
     .flatMap(({ section: s, member }) => member.lines.map((line) => ({ section: s, line })))
     .filter(({ line }) => !(line.from === 'source' && line.person && line.name === person.name));
   if (model.connected && lines.length) {
@@ -1268,7 +1205,7 @@ async function koordRevOpenConnectModal() {
   if (conn) {
     const disconnect = koordPillBtn('Fjern', 'site-btn-danger');
     disconnect.addEventListener('click', () => {
-      koordMpDeleteConfirm('Fjern forbindelsen?', 'Områder, navne og noter, der er skrevet ind her, bliver ikke slettet. Svarene er stadig i Formularer.', async () => {
+      koordMpDeleteConfirm('Fjern forbindelsen?', 'Områder og navne, der er skrevet ind her, bliver ikke slettet. Svarene er stadig i Formularer.', async () => {
         const result = await saveConnection(null);
         if (!result.ok) { error.textContent = result.message || 'Kunne ikke fjerne forbindelsen.'; return; }
         close();
