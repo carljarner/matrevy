@@ -81,7 +81,27 @@ function rekvisitMapError(status, detail) {
   return 'Der opstod en serverfejl. Prøv igen senere.';
 }
 
-let rekvisitPending = 0; // writes in flight (beforeunload / stale banner)
+let rekvisitPending = 0; // writes queued or in flight (beforeunload / stale banner / rekvisitLoad)
+let rekvisitWriteCount = 0; // writes ever started, so a read can tell if one began meanwhile
+
+// Runs the saves of one thing (`owner`: a row, the column titles, …) one
+// after another, in the order they were made: two quick blurs on a draft
+// can't create it twice, and quick arrow presses on a Status bar can't be
+// saved in the wrong order. They count as under way from the start, so
+// rekvisitLoad() waits for them, and `save` gets the tab and the revy from
+// the time of the change, since either can be switched before its turn comes.
+// (Same as band.js's bandQueueSave.)
+function rekvisitQueueSave(owner, save) {
+  const tab = rekvisitActiveTab;
+  const folder = rekvisitFolder;
+  rekvisitPending++;
+  rekvisitWriteCount++;
+  const run = () => save(tab, folder);
+  // Runs even if the one before it threw, so one error can't block the rest.
+  owner._inFlight = (owner._inFlight || Promise.resolve())
+    .then(run, run)
+    .finally(() => { rekvisitPending--; });
+}
 
 // Returns { ok: true, data } or { ok: false, status, detail, message } —
 // message '' = cancelled password prompt (silent no-op). Every call is
@@ -90,7 +110,7 @@ async function rekvisitApi(action, body, folder = rekvisitFolder) {
   const password = rekvisitResolvePassword();
   if (!password) return { ok: false, status: 0, detail: '', message: '' };
   const isWrite = action !== 'rekvisit_read';
-  if (isWrite) rekvisitPending++;
+  if (isWrite) { rekvisitPending++; rekvisitWriteCount++; }
   let res;
   try {
     res = await fetch(SITE_API_ENDPOINT, {
@@ -351,6 +371,17 @@ function rekvisitUpdateEditNote() {
   if (note) note.hidden = !rekvisitFolder || rekvisitCanEdit();
 }
 
+// Something a re-render would throw away: a Status bar being dragged, a
+// row's open menu, or a cell/title being typed in.
+function rekvisitIsEditing() {
+  const root = rekvisitRoot();
+  if (root.querySelector('.rekvisit-progress-dragging')) return true;
+  if (siteFieldPopupAnchor && root.contains(siteFieldPopupAnchor)) return true;
+  const active = document.activeElement;
+  return Boolean(active && root.contains(active)
+    && (active.isContentEditable || active.matches('input:not([readonly]), textarea')));
+}
+
 async function rekvisitLoad() {
   const root = rekvisitRoot();
   rekvisitUpdateEditNote();
@@ -362,9 +393,21 @@ async function rekvisitLoad() {
   }
   const seq = ++rekvisitLoadSeq;
   if (!rekvisitSheets) root.replaceChildren(el('p', 'site-muted', 'Indlæser…'));
-  const result = await rekvisitApi('rekvisit_read', {});
-  // A slower read for a revy you've since switched away from is dropped.
-  if (seq !== rekvisitLoadSeq) return;
+  // The answer replaces every row on the page, so it must hold what was just
+  // changed here: wait for the saves under way, and read again if something
+  // was changed (or is being changed) while the read was.
+  let result;
+  let writesBefore;
+  do {
+    while (rekvisitPending > 0 || rekvisitIsEditing()) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      if (seq !== rekvisitLoadSeq) return;
+    }
+    writesBefore = rekvisitWriteCount;
+    result = await rekvisitApi('rekvisit_read', {});
+    // A slower read for a revy you've since switched away from is dropped.
+    if (seq !== rekvisitLoadSeq) return;
+  } while (rekvisitWriteCount !== writesBefore || rekvisitIsEditing());
   if (!result.ok) {
     const card = el('section', 'card');
     card.appendChild(el('p', 'rekvisit-error', result.message || 'Kunne ikke indlæse arkene.'));
@@ -498,8 +541,8 @@ function rekvisitRowLabel(row) {
   return String(row[def.locked || def.columns[0].key] || '').trim() || 'Række';
 }
 
-function rekvisitColumnIsProgress(key) {
-  return rekvisitDef().columns.some((c) => c.key === key && c.progress);
+function rekvisitColumnIsProgress(key, tab = rekvisitActiveTab) {
+  return rekvisitDef(tab).columns.some((c) => c.key === key && c.progress);
 }
 
 function rekvisitStatusOptions(key) {
@@ -1352,29 +1395,30 @@ function rekvisitAddDraftRow(card) {
   if (first) first.focus();
 }
 
-// Commits `fields` of one row to its row sheet. A draft row is created
-// with all its current fields; commits on the same row are serialized via
-// row._inFlight so two quick blurs on a draft can't create it twice.
-async function rekvisitCommitRow(row, fields, tr) {
-  const sheet = rekvisitDef().rowSheet;
+// Commits `fields` of one row to its row sheet, after any earlier commits on
+// it. A draft row is created with all its current fields.
+function rekvisitCommitRow(row, fields, tr) {
   if (row.id === null && !rekvisitRowHasContent(row)) return;
-  if (row._inFlight) await row._inFlight;
+  rekvisitQueueSave(row, (tab, folder) => rekvisitSendRow(row, fields, tr, tab, folder));
+}
+
+async function rekvisitSendRow(row, fields, tr, tab, folder) {
+  const sheet = rekvisitDef(tab).rowSheet;
   const isNew = row.id === null;
   let body;
   if (isNew) {
     const payload = {};
-    rekvisitAllValueKeys().forEach((key) => {
-      payload[key] = rekvisitColumnIsProgress(key) ? (Number(row[key]) || 0) : (row[key] || '');
+    // Another tab or revy may be on the page by now, so the keys come from the
+    // row itself.
+    Object.keys(row).filter((key) => !['id', 'days', '_inFlight'].includes(key)).forEach((key) => {
+      payload[key] = rekvisitColumnIsProgress(key, tab) ? (Number(row[key]) || 0) : (row[key] || '');
     });
     if (row.days) payload.days = { ...row.days };
     body = { sheet, row: payload };
   } else {
     body = { sheet, row: { id: row.id, ...fields } };
   }
-  const promise = rekvisitApi('rekvisit_upsert_row', body);
-  row._inFlight = promise;
-  const result = await promise;
-  row._inFlight = null;
+  const result = await rekvisitApi('rekvisit_upsert_row', body, folder);
   if (!result.ok) {
     rekvisitHandleFailure(result);
     return;
@@ -1382,7 +1426,7 @@ async function rekvisitCommitRow(row, fields, tr) {
   if (isNew) {
     row.id = result.data.row.id;
     if (tr) tr.classList.remove('rekvisit-draft-row');
-    rekvisitSheets[sheet].rows.push(row);
+    if (folder === rekvisitFolder && rekvisitSheets) rekvisitSheets[sheet].rows.push(row);
   }
 }
 
@@ -1564,15 +1608,13 @@ function rekvisitColumnResizer(col, colEl, table, withHandle, withActions) {
   return grip;
 }
 
-let rekvisitColumnWidthsInFlight = null;
-async function rekvisitSaveColumnWidths() {
-  if (rekvisitColumnWidthsInFlight) await rekvisitColumnWidthsInFlight;
-  const sheet = rekvisitActiveTab;
-  const promise = rekvisitApi('rekvisit_save_column_widths', { sheet, columnWidths: { ...rekvisitTabDoc(sheet).columnWidths } });
-  rekvisitColumnWidthsInFlight = promise;
-  const result = await promise;
-  rekvisitColumnWidthsInFlight = null;
-  if (!result.ok) rekvisitHandleFailure(result);
+const rekvisitColumnWidthsQueue = {};
+function rekvisitSaveColumnWidths() {
+  const columnWidths = { ...rekvisitTabDoc().columnWidths };
+  rekvisitQueueSave(rekvisitColumnWidthsQueue, async (sheet, folder) => {
+    const result = await rekvisitApi('rekvisit_save_column_widths', { sheet, columnWidths }, folder);
+    if (!result.ok) rekvisitHandleFailure(result);
+  });
 }
 
 // ── Adding/removing columns ──────────────────────────────────
@@ -1697,15 +1739,13 @@ function rekvisitColumnTitleInput(key, fallback, onDeleteEmpty) {
   return title;
 }
 
-let rekvisitColumnLabelsInFlight = null;
-async function rekvisitSaveColumnLabels() {
-  if (rekvisitColumnLabelsInFlight) await rekvisitColumnLabelsInFlight;
-  const sheet = rekvisitActiveTab;
-  const promise = rekvisitApi('rekvisit_save_column_labels', { sheet, columnLabels: { ...rekvisitTabDoc(sheet).columnLabels } });
-  rekvisitColumnLabelsInFlight = promise;
-  const result = await promise;
-  rekvisitColumnLabelsInFlight = null;
-  if (!result.ok) rekvisitHandleFailure(result);
+const rekvisitColumnLabelsQueue = {};
+function rekvisitSaveColumnLabels() {
+  const columnLabels = { ...rekvisitTabDoc().columnLabels };
+  rekvisitQueueSave(rekvisitColumnLabelsQueue, async (sheet, folder) => {
+    const result = await rekvisitApi('rekvisit_save_column_labels', { sheet, columnLabels }, folder);
+    if (!result.ok) rekvisitHandleFailure(result);
+  });
 }
 
 // ── Init ─────────────────────────────────────────────────────

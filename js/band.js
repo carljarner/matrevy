@@ -145,7 +145,25 @@ function bandMapError(status, detail) {
   return 'Der opstod en serverfejl. Prøv igen senere.';
 }
 
-let bandPending = 0; // writes in flight (beforeunload / stale banner)
+let bandPending = 0; // writes queued or in flight (beforeunload / stale banner)
+let bandSaving = 0; // the same without file uploads: what bandLoad() waits for
+
+// Runs the saves of one thing (`owner`: a row, the column titles, …) one
+// after another, in the order they were made: two quick blurs on a draft
+// can't create it twice, and an older value can't land last. They count as
+// under way from the start, so bandLoad() waits for them, and `save` gets the
+// folder from the time of the change, since another revy may be picked
+// before its turn comes.
+function bandQueueSave(owner, save) {
+  const folder = bandFolder;
+  bandPending++;
+  bandSaving++;
+  const run = () => save(folder);
+  // Runs even if the one before it threw, so one error can't block the rest.
+  owner._inFlight = (owner._inFlight || Promise.resolve())
+    .then(run, run)
+    .finally(() => { bandPending--; bandSaving--; });
+}
 
 // Returns { ok: true, data } or { ok: false, status, message } —
 // message '' = cancelled password prompt (silent no-op).
@@ -153,7 +171,10 @@ async function bandApi(action, body) {
   const password = bandResolvePassword();
   if (!password) return { ok: false, status: 0, message: '' };
   const isWrite = !/_read$/.test(action);
+  // An upload can take minutes, and the page updates its folder itself.
+  const isSave = isWrite && action !== 'band_upload_file';
   if (isWrite) bandPending++;
+  if (isSave) bandSaving++;
   let res;
   try {
     res = await fetch(SITE_API_ENDPOINT, {
@@ -163,9 +184,11 @@ async function bandApi(action, body) {
     });
   } catch (e) {
     if (isWrite) bandPending--;
+    if (isSave) bandSaving--;
     return { ok: false, status: 0, message: 'Kunne ikke oprette forbindelse til serveren. Tjek din internetforbindelse.' };
   }
   if (isWrite) bandPending--;
+  if (isSave) bandSaving--;
   // Require a real {ok:true} JSON body — a PHP fatal or WAF page can come
   // back as HTTP 200 + HTML and must not be mistaken for success.
   let data = null;
@@ -520,6 +543,7 @@ function bandRevyKeyField(row, tr) {
 
 let bandFolder = '';
 let bandState = null; // { rows, instruments, columnLabels, columnWidths } once loaded
+let bandLoadSeq = 0;
 let bandDragRow = null;
 const bandOpenFolders = new Set(); // expanded folder ids in the Noder tab
 let bandArchiveCards = null; // Map normalized title → {key, title, sources:[row]} (Arkiv tab)
@@ -541,9 +565,18 @@ function bandRowHasContent(row) {
 
 // ── Load + render ────────────────────────────────────────────
 async function bandLoad(root) {
+  const seq = ++bandLoadSeq;
   root.replaceChildren(el('p', 'site-muted', 'Indlæser…'));
+  // The answer replaces everything on the page, so it must hold what was just
+  // changed here: wait for the saves under way. A slower read for a tab or
+  // revy you've since switched away from is dropped.
+  while (bandSaving > 0) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    if (seq !== bandLoadSeq) return;
+  }
   if (bandActiveTab === 'arkiv') {
     const archive = await bandApi('band_archive_read', {});
+    if (seq !== bandLoadSeq) return;
     if (!archive.ok) {
       const card = el('section', 'card');
       card.appendChild(el('p', 'band-error', archive.message || 'Kunne ikke indlæse arkivet.'));
@@ -555,6 +588,7 @@ async function bandLoad(root) {
     return;
   }
   const result = await bandApi('band_read', {});
+  if (seq !== bandLoadSeq) return;
   if (!result.ok) {
     const card = el('section', 'card');
     card.appendChild(el('p', 'band-error', result.message || 'Kunne ikke indlæse bandmappen.'));
@@ -820,14 +854,12 @@ function bandColumnResizer(col, colEl, table) {
   return grip;
 }
 
-let bandColumnWidthsInFlight = null;
-async function bandSaveColumnWidths() {
-  if (bandColumnWidthsInFlight) await bandColumnWidthsInFlight;
-  const promise = bandApi('band_save_column_widths', { columnWidths: { ...bandState.columnWidths } });
-  bandColumnWidthsInFlight = promise;
-  const result = await promise;
-  bandColumnWidthsInFlight = null;
-  if (!result.ok) bandHandleFailure(result);
+const bandColumnWidthsQueue = {};
+function bandSaveColumnWidths() {
+  bandQueueSave(bandColumnWidthsQueue, async (folder) => {
+    const result = await bandApi('band_save_column_widths', { folder, columnWidths: { ...bandState.columnWidths } });
+    if (!result.ok) bandHandleFailure(result);
+  });
 }
 
 // ── Adding/removing columns ──────────────────────────────────
@@ -956,14 +988,12 @@ function bandColumnTitleInput(key, fallback, onDeleteEmpty) {
   return title;
 }
 
-let bandColumnLabelsInFlight = null;
-async function bandSaveColumnLabels() {
-  if (bandColumnLabelsInFlight) await bandColumnLabelsInFlight;
-  const promise = bandApi('band_save_column_labels', { columnLabels: { ...bandState.columnLabels } });
-  bandColumnLabelsInFlight = promise;
-  const result = await promise;
-  bandColumnLabelsInFlight = null;
-  if (!result.ok) bandHandleFailure(result);
+const bandColumnLabelsQueue = {};
+function bandSaveColumnLabels() {
+  bandQueueSave(bandColumnLabelsQueue, async (folder) => {
+    const result = await bandApi('band_save_column_labels', { folder, columnLabels: { ...bandState.columnLabels } });
+    if (!result.ok) bandHandleFailure(result);
+  });
 }
 
 // Trailing drop zone — a per-row drop target can only insert *before* a row.
@@ -1194,27 +1224,26 @@ function bandAddDraftRow(card, type, section) {
   if (first) first.focus();
 }
 
-// Commits `fields` of one row. A draft row is created with all its current
-// fields; commits on the same row are serialized via row._inFlight so two
-// quick blurs on a draft can't create it twice.
-async function bandCommitRow(row, fields, tr) {
+// Commits `fields` of one row, after any earlier commits on it. A draft row
+// is created with all its current fields.
+function bandCommitRow(row, fields, tr) {
   if (row.id === null && !bandRowHasContent(row)) return;
-  if (row._inFlight) await row._inFlight;
+  bandQueueSave(row, (folder) => bandSendRow(row, fields, tr, folder));
+}
+
+async function bandSendRow(row, fields, tr, folder) {
   const isNew = row.id === null;
   let body;
   if (isNew) {
     const payload = { type: row.type };
     if (row.type === 'section') payload.title = row.title || '';
     else bandAllValueKeys().forEach((key) => { payload[key] = row[key] || ''; });
-    body = { row: payload };
+    body = { folder, row: payload };
     if (row._afterId) body.afterId = row._afterId;
   } else {
-    body = { row: { id: row.id, type: row.type, ...fields } };
+    body = { folder, row: { id: row.id, type: row.type, ...fields } };
   }
-  const promise = bandApi('band_upsert_row', body);
-  row._inFlight = promise;
-  const result = await promise;
-  row._inFlight = null;
+  const result = await bandApi('band_upsert_row', body);
   if (!result.ok) {
     bandHandleFailure(result);
     return;
@@ -1400,19 +1429,18 @@ function bandMemberHasContent(item) {
 }
 
 // Full replace of the list; blank new rows are left out until filled in.
-let bandInstrumentsInFlight = null;
-async function bandSaveInstruments() {
-  if (bandInstrumentsInFlight) await bandInstrumentsInFlight;
-  const sent = bandState.instruments.filter((i) => i.id || bandMemberHasContent(i));
-  const promise = bandApi('band_save_instruments', {
-    instruments: sent.map((i) => ({ id: i.id || null, navn: i.navn || '', name: i.name || '', stemme: i.stemme || '' })),
+const bandInstrumentsQueue = {};
+function bandSaveInstruments() {
+  bandQueueSave(bandInstrumentsQueue, async (folder) => {
+    const sent = bandState.instruments.filter((i) => i.id || bandMemberHasContent(i));
+    const result = await bandApi('band_save_instruments', {
+      folder,
+      instruments: sent.map((i) => ({ id: i.id || null, navn: i.navn || '', name: i.name || '', stemme: i.stemme || '' })),
+    });
+    if (!result.ok) { bandHandleFailure(result); return; }
+    // Same order as sent — pick up the ids assigned to new rows.
+    (result.data.instruments || []).forEach((saved, i) => { if (sent[i]) sent[i].id = saved.id; });
   });
-  bandInstrumentsInFlight = promise;
-  const result = await promise;
-  bandInstrumentsInFlight = null;
-  if (!result.ok) { bandHandleFailure(result); return; }
-  // Same order as sent — pick up the ids assigned to new rows.
-  (result.data.instruments || []).forEach((saved, i) => { if (sent[i]) sent[i].id = saved.id; });
 }
 
 // ── Noder: one folder per song ───────────────────────────────
@@ -2132,14 +2160,12 @@ function bandPrintMove(id, lane, beforeId) {
   bandSavePrintActs();
 }
 
-let bandPrintActsInFlight = null;
-async function bandSavePrintActs() {
-  if (bandPrintActsInFlight) await bandPrintActsInFlight;
-  const promise = bandApi('band_save_print_acts', { printActs: bandState.printActs });
-  bandPrintActsInFlight = promise;
-  const result = await promise;
-  bandPrintActsInFlight = null;
-  if (!result.ok) bandHandleFailure(result);
+const bandPrintActsQueue = {};
+function bandSavePrintActs() {
+  bandQueueSave(bandPrintActsQueue, async (folder) => {
+    const result = await bandApi('band_save_print_acts', { folder, printActs: bandState.printActs });
+    if (!result.ok) bandHandleFailure(result);
+  });
 }
 
 // ── Samlet PDF: building it ──────────────────────────────────
