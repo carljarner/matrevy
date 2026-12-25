@@ -617,23 +617,49 @@ function injectSitePrefetchLinks() {
 // Chromium: a Speculation Rules `prerender` with `moderate`
 // eagerness (~200 ms hover or pointerdown) renders the whole page
 // in the background. Document rules also match links created later
-// (Redskaber dropdown, mobile menu). Other browsers (Safari,
+// (Redskaber dropdown, mobile menu). A page that isn't clicked is
+// thrown out after a save or SITE_PRERENDER_KEEP_MS, so a click never
+// shows data from before the save. Other browsers (Safari,
 // Firefox): fetch the page's HTML plus its scripts/stylesheets into
 // the HTTP cache, so the real navigation only revalidates (304s).
 const SITE_NAV_LINK_SELECTOR = '.site-nav a[href], .site-menu-nav a[href]';
+const SITE_PRERENDER_KEEP_MS = 30 * 1000;
+let siteDropPrerendered = () => {}; // set below, only where the browser prerenders
 
 function setupSiteNavPreload() {
   if (siteIsFileProtocol()) return;
   if (HTMLScriptElement.supports && HTMLScriptElement.supports('speculationrules')) {
-    const rules = document.createElement('script');
-    rules.type = 'speculationrules';
-    rules.textContent = JSON.stringify({
-      prerender: [{
-        where: { selector_matches: SITE_NAV_LINK_SELECTOR },
-        eagerness: 'moderate',
-      }],
-    });
-    document.head.appendChild(rules);
+    const addRules = () => {
+      const rules = document.createElement('script');
+      rules.type = 'speculationrules';
+      rules.textContent = JSON.stringify({
+        prerender: [{
+          where: { selector_matches: SITE_NAV_LINK_SELECTOR },
+          eagerness: 'moderate',
+        }],
+      });
+      document.head.appendChild(rules);
+      return rules;
+    };
+    // Chrome keeps a prerendered page until it's clicked, with the data from
+    // when the link was hovered. Taking the rules away for a moment throws it
+    // out: after one of this tab's saves, and when it has waited too long.
+    let rules = addRules();
+    siteDropPrerendered = () => {
+      if (!rules) return;
+      rules.remove();
+      rules = null;
+      setTimeout(() => { rules = addRules(); }, 100);
+    };
+    let dropTimer = null;
+    const onIntent = (e) => {
+      const a = e.target instanceof Element ? e.target.closest(SITE_NAV_LINK_SELECTOR) : null;
+      if (!a) return;
+      clearTimeout(dropTimer);
+      dropTimer = setTimeout(siteDropPrerendered, SITE_PRERENDER_KEEP_MS);
+    };
+    document.addEventListener('pointerover', onIntent);
+    document.addEventListener('focusin', onIntent);
     return;
   }
 
@@ -768,6 +794,7 @@ window.fetch = function (input, init) {
       promise.then(() => {
         siteOwnWrites.push(Date.now());
         if (siteOwnWrites.length > 50) siteOwnWrites.shift();
+        siteDropPrerendered();
       }, () => {});
     }
   } catch (e) { /* never break a request over bookkeeping */ }

@@ -6,12 +6,38 @@
    woff2 files are vendored in fonts/computer-modern/ (SIL OFL, licence
    beside them), so the site doesn't depend on a CDN and file:// works
    offline with the same font. */
+/* Each style is two files. The "-latin" one has every character the site
+   normally uses, at a fifth of the size, and is the only one most pages
+   fetch. The full one is for the rest, such as Greek letters. Its range
+   leaves out symbols the font doesn't have (the cross, the chevron), or every
+   page would fetch it to look for them. Made with fontTools:
+   pyftsubset <file>.woff2 --unicodes=<the range below> --layout-features='*'
+   --glyph-names --flavor=woff2 (without the names macOS smooths the text
+   differently). A changed font needs a new file name: browsers keep them for
+   30 days (apache-site.conf). */
+@font-face {
+  font-family: "Computer Modern Serif";
+  font-style: normal;
+  font-weight: normal;
+  font-display: swap;
+  src: url("../fonts/computer-modern/CMUSerif-Roman-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2190-2193, U+2212, U+2215, U+266A, U+FEFF, U+FFFD;
+}
 @font-face {
   font-family: "Computer Modern Serif";
   font-style: normal;
   font-weight: normal;
   font-display: swap;
   src: url("../fonts/computer-modern/CMUSerif-Roman.woff2") format("woff2");
+  unicode-range: U+0100-0130, U+0132-0151, U+0154-02BA, U+02BD-02C5, U+02C7-02D9, U+02DB, U+02DD-1FFF, U+207F-2080, U+20A1-20AB, U+20B2, U+2103, U+2116-2120, U+2126-212E, U+2197-2198, U+2206, U+2217, U+221A, U+22C6, U+2322-232A, U+2422-2423, U+2502, U+2551, U+25CB, U+25E6, U+262D, U+2640, U+26AD-26AE, U+26B2, U+271D, U+A400-A7FF, U+F100-FB4F, U+10100-1D7FF;
+}
+@font-face {
+  font-family: "Computer Modern Serif";
+  font-style: normal;
+  font-weight: bold;
+  font-display: swap;
+  src: url("../fonts/computer-modern/CMUSerif-Bold-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2190-2193, U+2212, U+2215, U+266A, U+FEFF, U+FFFD;
 }
 @font-face {
   font-family: "Computer Modern Serif";
@@ -19,6 +45,15 @@
   font-weight: bold;
   font-display: swap;
   src: url("../fonts/computer-modern/CMUSerif-Bold.woff2") format("woff2");
+  unicode-range: U+0100-0130, U+0132-0151, U+0154-02BA, U+02BD-02C5, U+02C7-02D9, U+02DB, U+02DD-1FFF, U+207F-2080, U+20A1-20AB, U+20B2, U+2103, U+2116-2120, U+2126-212E, U+2197-2198, U+2206, U+2217, U+221A, U+22C6, U+2322-232A, U+2422-2423, U+2502, U+2551, U+25CB, U+25E6, U+262D, U+2640, U+26AD-26AE, U+26B2, U+271D, U+A400-A7FF, U+F100-FB4F, U+10100-1D7FF;
+}
+@font-face {
+  font-family: "Computer Modern Serif";
+  font-style: italic;
+  font-weight: normal;
+  font-display: swap;
+  src: url("../fonts/computer-modern/CMUSerif-Italic-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2190-2193, U+2212, U+2215, U+266A, U+FEFF, U+FFFD;
 }
 @font-face {
   font-family: "Computer Modern Serif";
@@ -26,6 +61,15 @@
   font-weight: normal;
   font-display: swap;
   src: url("../fonts/computer-modern/CMUSerif-Italic.woff2") format("woff2");
+  unicode-range: U+0100-0130, U+0132-0151, U+0154-02BA, U+02BD-02C5, U+02C7-02D9, U+02DB, U+02DD-1FFF, U+207F-2080, U+20A1-20AB, U+20B2, U+2103, U+2116-2120, U+2126-212E, U+2197-2198, U+2206, U+2217, U+221A, U+22C6, U+2322-232A, U+2422-2423, U+2502, U+2551, U+25CB, U+25E6, U+262D, U+2640, U+26AD-26AE, U+26B2, U+271D, U+A400-A7FF, U+F100-FB4F, U+10100-1D7FF;
+}
+@font-face {
+  font-family: "Computer Modern Serif";
+  font-style: italic;
+  font-weight: bold;
+  font-display: swap;
+  src: url("../fonts/computer-modern/CMUSerif-BoldItalic-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2190-2193, U+2212, U+2215, U+266A, U+FEFF, U+FFFD;
 }
 @font-face {
   font-family: "Computer Modern Serif";
@@ -33,6 +77,7 @@
   font-weight: bold;
   font-display: swap;
   src: url("../fonts/computer-modern/CMUSerif-BoldItalic.woff2") format("woff2");
+  unicode-range: U+0100-0130, U+0132-0151, U+0154-02BA, U+02BD-02C5, U+02C7-02D9, U+02DB, U+02DD-1FFF, U+207F-2080, U+20A1-20AB, U+20B2, U+2103, U+2116-2120, U+2126-212E, U+2197-2198, U+2206, U+2217, U+221A, U+22C6, U+2322-232A, U+2422-2423, U+2502, U+2551, U+25CB, U+25E6, U+262D, U+2640, U+26AD-26AE, U+26B2, U+271D, U+A400-A7FF, U+F100-FB4F, U+10100-1D7FF;
 }
 
 /* --- Palette ---------------------------------------------
