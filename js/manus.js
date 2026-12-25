@@ -7911,10 +7911,8 @@ function renderAdminSettings() {
   // revyst-level visitor from uploading/updating that type further up this
   // page (renderBottomActions), enforced server-side too (manuscripts_create/
   // manuscripts_update in update-data.php), not just a client-side hide.
-  // Each save sends *both* per-type keys (the other one's current effective
-  // value unchanged), since save_config drops the legacy shared
-  // uploadsClosedForRevyst key the first time either is written — sending
-  // only one would silently flip the other's legacy fallback open.
+  // Each save sends only its own key: the other one's value in this tab can
+  // be old, and sending it along would undo someone else's change.
   for (const [type, label] of [['sang', 'Revyster kan uploade sange'], ['sketch', 'Revyster kan uploade sketches']]) {
     renderAdminToggleColumn(columns, {
       id: `manus-uploads-open-toggle-${type}`,
@@ -7922,15 +7920,10 @@ function renderAdminSettings() {
       checked: !manusUploadsClosed(type),
       locked,
       onChange: async (next) => {
-        const flags = {
-          sketchUploadsClosedForRevyst: manusUploadsClosed('sketch'),
-          songUploadsClosedForRevyst: manusUploadsClosed('sang'),
-        };
-        flags[MANUS_UPLOADS_CLOSED_KEYS[type]] = !next;
+        const flags = { [MANUS_UPLOADS_CLOSED_KEYS[type]]: !next };
         const res = await siteSaveResource('config', flags);
         if (res.ok) {
           configOverride = Object.assign({}, configOverride, flags);
-          delete configOverride.uploadsClosedForRevyst;
           siteSaveOverride('config', configOverride);
         }
         return res;

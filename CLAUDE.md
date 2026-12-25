@@ -8,7 +8,7 @@ Internal website for Matematikrevyen (Danish student revue) at `matematikrevy.dk
 - One PHP file, `server/update-data.php`, is the whole write API (POST only, except Teknikken's signed download GET). The server runs **PHP 8.3**; a local PHP may be newer, so check that a function exists in 8.3 before using it.
 - Node only runs the scripts in `scripts/`: the two builds (dev deps `pdf-lib`, `qrcode`) and the page check (Playwright from npm's cache, not a dependency).
 - Everything runs on **web-1** (Hetzner, `188.245.30.36`), deployed by **Coolify** from `main` as one Docker Compose app. Simply.com only hosts DNS (records in README.md); mail goes through Forward Email. Operations/backups: README.md → Drift.
-- Planning docs live in the gitignored local `plans/` folder (e.g. `plans/autosave.md`).
+- Planning docs live in the gitignored local `plans/` folder.
 
 ## Rules that always apply
 
@@ -133,7 +133,7 @@ Native date/time/select UI is unstylable, so every page except Øveplan uses cus
   - Modals: `siteOpenEditModal`/`siteEditField`, `siteOpenModalWithClose` (✕ + Escape). A backdrop click only closes when the `mousedown` also started on the backdrop.
   - Components: `siteCollapseHeading`, `siteEditToggle`/`siteIcon`, `siteStickyHead`.
 - **Four save models** (check which one a page uses before changing it):
-  1. **Full array replace** via `siteSaveResource` (`archive`, `bosses`, `config`, `gantt`, `revyugen`): last save wins.
+  1. **Full array replace** via `siteSaveResource` (`archive`, `bosses`, `gantt`, `revyugen`): last save wins. `config` is saved per key: send only the keys that changed, never another setting's value from the tab.
   2. **Read-apply-retry** via `siteSaveListResource` (Kalender, Posts, Wiki): `resource_read` → apply one change to the live list → save with `baseSha`, a 409 re-reads (3 tries).
   3. **Three-way merge on save**: Manus (`manusMergeActs`), Program, Masterplan/Lokalebooking/Fravær (`koordSaveMerged`), Redskaber's Program page (per line, `progMerge3`).
   4. **Live per-row/per-cell actions** on private stores (Fællesspisning, Bandet, Kostume, Rekvisitten, Ninjas, Stregregnskab, Koordinator notes, Idéer, Teknikken/Lydfiler): blur-commit, chained per row on `row._inFlight`, `*_mutate()` server-side (all through `json_store_mutate()`: lock file, temp file + rename; a file that can't be read is `500 storage_damaged`, never treated as empty; `server.md` → Private stores). Each has its own `*Api` helper (`budgetApi`, `formsApi`, `faellesApi`, `bandApi`, `postsApi`, `manusApi`, `progApi`, …).
@@ -151,6 +151,7 @@ Copy `page-template.html` (add `site-utils.js` for a data-driven page), register
 
 ## Known issues
 
-- **Last save wins** for `archive`, `bosses`, `config`, `gantt`, `revyugen` (rarely edited; not fixed by decision; `plans/autosave.md` has the plan). Every other shared resource merges or retries (save models above).
+- **Last save wins** for `archive`, `bosses`, `gantt`, `revyugen` (rarely edited; not fixed by decision). If it's ever needed: an optional `baseSha` in the save handler (`payload_base_sha()` → 409 `stale`), as `wiki` has. Every other shared resource merges or retries (save models above).
+- **No undo outside Øveplan and Ninjaplanens stage drawing**, by decision: deleting something with content asks first instead.
 - **Real per-user login**: only if the shared-password model stops being enough.
 - Page-specific issues are in each rule file.

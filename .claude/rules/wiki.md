@@ -11,3 +11,7 @@ A flat chapter list, `{id, title, body, published?, attachments?}`. `body` is sa
 
 
 **Saving** (`siteSaveListResource`): same-chapter edits are last save wins, except the in-place chapter editor, which asks before overwriting a chapter someone else saved since editing started (`wikiConfirmOverwrite`). "Rediger kapitler" applies only its own order/adds/removals/title and publish changes, keeping chapters added by others (at the end). Editing something deleted meanwhile shows "… slettet af en anden".
+
+## Known issues
+
+- **Unsaved text in the chapter editor is lost without a warning** when the tab closes or a link is followed (planned, not built). Fix: `beforeunload` + `siteRegisterUnsavedCheck` while the editor has changes, plus `siteDraftBackup('wiki')` with a Gendan/Kassér banner as on Manus (a phone doesn't reliably show the `beforeunload` warning). The backup must also hold the chapter as it was when editing started: `wikiConfirmOverwrite` compares with that, so without it a restored old draft replaces someone's newer text without asking. Picked but not yet uploaded files can't be backed up.
