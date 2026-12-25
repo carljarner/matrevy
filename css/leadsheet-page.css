@@ -1,6 +1,13 @@
 /* Leadsheet page (leadsheet.html): only what matrevy adds around the
    vendored Lead Sheets editor, whose own stylesheet styles everything else. */
 
+/* As in style.css, which this page doesn't load: keeps Safari on an iPhone
+   held sideways from enlarging some of the text. */
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
 .ls-page-status {
   color: var(--text-dim);
 }
