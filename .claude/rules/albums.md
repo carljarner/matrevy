@@ -6,7 +6,7 @@ paths:
 
 # Albums (`albums.js`/`albums.css`, the Albums tab on Arkiv): the revy songs as a music player
 
-A members-only, Spotify-like player for the mixed revy songs (FLAC, 30-40 MB each), replacing SoundCloud/Spotify. **A tab on Arkiv** (`arkiv.html`, see `arkiv.md`), no page of its own and not in `SITE_PAGES`. **Revyster listen; boss creates albums, uploads, edits and downloads.** JS prefix `alb`, root `#albums-root`. Plan and later phases: `plans/albums.md`.
+A members-only, Spotify-like player for the mixed revy songs (FLAC, 30-40 MB each), replacing SoundCloud/Spotify. **A tab on Arkiv** (`arkiv.html`, see `arkiv.md`), no page of its own and not in `SITE_PAGES`. **Revyster listen; boss creates albums, uploads, edits and downloads.** JS prefix `alb`, root `#albums-root`.
 
 **Server: Teknikken's store code on a third store** (`teknik_stores()['albums']`: `ALBUMS_DATA_DIR` = `/data/albums`, `albums.json` + `files/` + `uploads/`, 12 GB quota, `needsRevy: false` so uploads are open without an active revy). `$ALBUMS_ACTIONS` sets `$GLOBALS['TEKNIK_STORE'] = 'albums'` and runs the matching `teknik_*` handler, plus its own `albums_read`, `albums_create`, `albums_reorder`, `albums_stream_urls`. Revyst: `albums_read`, `albums_stream_urls`. Boss: `albums_set_imported_plays`, `albums_download_url` (always attachment; no button uses it now), `albums_folder_download_url`, `albums_create`, `albums_delete` (→ `teknik_delete_folder`), `albums_rename_file`, `albums_delete_file`, `albums_reorder`, `albums_upload_*`. No `teknik_create_folder`/`move_*` and no `clear_all`: **permanent**, never emptied by "Afslut revyen", never mirrored, **excluded from the nightly restic backup** like Teknikken/Lydfiler (the originals are kept elsewhere).
 
